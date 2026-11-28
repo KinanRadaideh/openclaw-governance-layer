@@ -395,9 +395,11 @@ export const enGovernance: TranslationMap = {
       adminBadge: "admin",
       filterAll: "All",
       filterAgent: "Agent actions",
-      // Every administrative entry, not only policy edits: prompts, stops, releases,
-      // accounts and requests too (T47 3.6.3); the same word as each entry's "admin" tag.
-      filterAdmin: "Administrative actions",
+      // Selects every entry tagged "admin" (prompts, stops, accounts and requests as well
+      // as rule edits). Renamed "Administrative actions" on 2026-11-28 for that reason
+      // (T47 3.6.3) and named back the same day at the testers' request; the report and
+      // plan use this name.
+      filterAdmin: "Policy changes",
       filterAuth: "Sign-ins",
       // T73: a chain that verifies with the ledger's own alerts in it is intact
       // *since* them, and must not read as "intact" alone.

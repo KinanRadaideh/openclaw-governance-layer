@@ -377,7 +377,7 @@ describe("340: the ledger count says what it is counting", () => {
     // rendered and the assertion passed against the unfixed code as happily as
     // against the fixed one. Finding 224's trap, met while repairing 340.
     //
-    // Every seeded row *is* an admin entry, so "Administrative actions" matches all
+    // Every seeded row *is* an admin entry, so "Policy changes" matches all
     // twenty and the row renders — and the wording is then the only difference
     // between the two versions.
     const text = sectionText("Audit ledger");

@@ -17,7 +17,7 @@ import type {
   GovernancePolicyDocument,
   GovernanceUserRecord,
 } from "./api.ts";
-import { canonicalAgentQuery } from "./identity.ts";
+import { canonicalAgentQuery, nameIsId } from "./identity.ts";
 
 /**
  * Everywhere an agent id can come from, in one argument.
@@ -152,7 +152,10 @@ export function agentLabel(agents: readonly GovernanceAgentEntry[], agentId: str
   // the lookup must too: a lock typed as ZEBRA-QUILL lost the display name (T47 2.6.5b).
   const wanted = agentId.trim().toLowerCase();
   const registered = agents.find((agent) => agent.agentId === agentId || agent.agentId === wanted);
-  return registered?.displayName ? `${registered.agentId}, ${registered.displayName}` : agentId;
+  // A name that only repeats the id is said once: "test1, test1" (T47 6c.7, 2026-11-28).
+  return registered?.displayName && !nameIsId(registered.displayName, registered.agentId)
+    ? `${registered.agentId}, ${registered.displayName}`
+    : agentId;
 }
 
 /**

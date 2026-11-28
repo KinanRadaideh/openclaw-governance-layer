@@ -198,3 +198,20 @@ describe("what the route refuses to accept", () => {
     expect(reply.status).toBe(400);
   });
 });
+
+describe("a folder grant names who added it (T47 6d.2, 2026-11-28)", () => {
+  // Seen: Admin1's grant on src read "added by an operator" while a rule from the
+  // ordinary form reads "added by Admin1"; this route never passed the account on.
+  it("records the signed-in account on the grant and on each exception", async () => {
+    const reply = await post(
+      { folder: "work", description: "test grant", exceptions: ["work/secrets"] },
+      session("administrator"),
+    );
+    expect(reply.status).toBe(200);
+    const written = (await loadPolicy(TEST_GROUP)).rules.filter((rule) =>
+      rule.pattern.includes("work"),
+    );
+    expect(written).toHaveLength(2);
+    expect(written.map((rule) => rule.createdBy)).toEqual(["administrator", "administrator"]);
+  });
+});

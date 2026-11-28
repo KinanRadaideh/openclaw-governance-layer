@@ -16,7 +16,10 @@ import { formatTurnTime } from "./format.ts";
 /** A finished turn's text, or the words that stand in for it. */
 export function turnText(turn: GovernanceConversationTurn): TemplateResult | string {
   if (turn.error) {
-    return html`<em>${t("governance.conversation.failed")}: ${turn.error}</em>`;
+    const reason = html`<em>${t("governance.conversation.failed")}: ${turn.error}</em>`;
+    // A stopped run keeps what it had written (finding 460 stores it); the reason follows
+    // it. Only the reason was shown, so a cancelled story vanished from the page (T47 6c.6).
+    return turn.body ? html`${turn.body}${"\n\n"}${reason}` : reason;
   }
   if (turn.body) {
     return turn.body;

@@ -104,6 +104,11 @@ export type FolderGrantInput = {
   access?: RuleAccess;
   /** Workspace root, so a relative path normalises the way the gate will read it. */
   cwd?: string;
+  /**
+   * The account writing the grant, recorded on every rule it writes, as the ordinary
+   * add-rule route records it (T47 6d.2, 2026-11-28: the list said "added by an operator").
+   */
+  createdBy?: string;
 };
 
 export type FolderGrantResult = {
@@ -191,7 +196,10 @@ export async function grantFolderWithExceptions(
     }
   }
 
-  const scope = input.agentId ? { agentId: input.agentId } : {};
+  const scope = {
+    ...(input.agentId ? { agentId: input.agentId } : {}),
+    ...(input.createdBy ? { createdBy: input.createdBy } : {}),
+  };
 
   // Every rule's description is the operator's purpose, whole, then which part of the grant
   // it is (T70). That generated part is shortened to keep the description within the stored

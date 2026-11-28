@@ -298,3 +298,31 @@ describe("read and write are different grants (T47 2.7.10)", () => {
     ).toBe("duplicate");
   });
 });
+
+describe("an expiry in a message is written for a person (T47 6d.1, 2026-11-28)", () => {
+  // Seen: "An identical rule already allows this until 2026-11-28T14:47:34.384Z", the raw
+  // stored value, in UTC while the operator's clock read 4:47 PM. The server cannot know
+  // the reader's zone, so it names UTC rather than leave a bare time that looks wrong.
+  it("says the earlier rule's end as a date and minute, in UTC, named", () => {
+    const conflicts = detectRuleConflicts(
+      // The test clock is 15 Jan 2027, 08:00 UTC; an hour on, with the seconds a real one has.
+      [existing({ expiresAt: new Date(NOW + HOUR + 34_384).toISOString() })],
+      candidate(),
+      NOW,
+    );
+    expect(conflicts[0]?.message).toContain("until 15 Jan 2027, 09:00 UTC");
+    expect(conflicts[0]?.message).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("says the new rule's end the same way", () => {
+    const conflicts = detectRuleConflicts(
+      [existing({ expiresAt: new Date(NOW + HOUR).toISOString() })],
+      candidate({ expiresAt: new Date(NOW + 10 * HOUR).toISOString() }),
+      NOW,
+    );
+    expect(conflicts[0]?.message).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    expect(conflicts[0]?.message).toMatch(
+      /lasts until \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC/,
+    );
+  });
+});

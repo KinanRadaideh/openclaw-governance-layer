@@ -251,7 +251,8 @@ export function renderConflictNotice(props: PolicyPanelProps): TemplateResult | 
               <code>${conflict.existingPattern}</code>${earlierRuleTitle(
                 props.policy?.rules ?? [],
                 conflict.existingRuleId,
-              )}-${conflict.message}
+              )}:
+              ${conflict.message}
             </li>`,
         )}
       </ul>

@@ -191,7 +191,29 @@ function accessCovers(existing: PolicyRule, candidate: CandidateRule): boolean {
 }
 
 function describeWindow(rule: PolicyRule): string {
-  return rule.expiresAt ? `until ${rule.expiresAt}` : "with no time limit";
+  return rule.expiresAt ? `until ${readableExpiry(rule.expiresAt)}` : "with no time limit";
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A stored expiry as a person reads it: "28 Nov 2026, 14:47 UTC" (T47 6d.1, 2026-11-28).
+ *
+ * These messages are written here, on the server, which cannot know the reader's time
+ * zone. The raw value ("2026-11-28T14:47:34.384Z") was shown as it was stored, and read as
+ * the wrong time by an operator whose clock said 4:47 PM. Naming UTC keeps it true; a value
+ * that does not parse is left as it was rather than hidden.
+ */
+function readableExpiry(iso: string): string {
+  const at = new Date(iso);
+  if (!Number.isFinite(at.getTime())) {
+    return iso;
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}, ` +
+    `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())} UTC`
+  );
 }
 
 /**
@@ -414,7 +436,7 @@ export function detectRuleConflicts(
         existingPattern: existing.pattern,
         message: candidate.expiresAt
           ? `An identical rule already ${verb} this ${describeWindow(existing)}. The new ` +
-            `rule lasts until ${candidate.expiresAt}, so the ${noun} now continues past ` +
+            `rule lasts until ${readableExpiry(candidate.expiresAt)}, so the ${noun} now continues past ` +
             `that. Remove the new rule if the earlier end was intended.`
           : `An identical rule already ${verb} this ${describeWindow(existing)}. The new ` +
             `rule has no time limit, so that temporary ${noun} is now permanent. Remove ` +

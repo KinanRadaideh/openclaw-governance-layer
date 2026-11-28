@@ -138,6 +138,7 @@ export async function handleGovernanceFolderGrantRoutes(
         exceptions: exceptionList,
         ...(scopedAgentId ? { agentId: scopedAgentId } : {}),
         ...(access ? { access } : {}),
+        createdBy: session.username,
       },
       auditActor(session),
     );
