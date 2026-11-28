@@ -5,7 +5,7 @@ added from `T47-RESULTS-VIEWER.md` and `T47-RESULTS-TOGETHER.md`, both run 2026-
 has the full wording and what to expect; this is the index. Rows marked recorded or done are in
 the results files; **to do** means nothing is recorded yet.
 
-**283 rows: 199 recorded or done, 84 to do.**
+**283 rows: 230 recorded or done, 53 to do.**
 
 ### 1.1 Identity and the page itself
 
@@ -327,47 +327,47 @@ the results files; **to do** means nothing is recorded yet.
 | 6c.2  | Same                                                                            | Ask again, and leave the card unanswered                                                                                         | recorded: Pass (from 6b.1 / 6.4) |
 | 6c.3  | Anyone                                                                          | Press Remove on a rule, or any button that asks "Are you sure?", then press Escape                                               | recorded: Pass                   |
 | 6c.4  | Kinan                                                                           | Sign in, open every section, sign out. Then open the browser's developer tools → Application → Cache Storage                     | recorded: Pass                   |
-| 6c.5  | Kinan                                                                           | While signed in, stop the Gateway for a minute, then start it again                                                              | to do                            |
-| 6c.6  | Anyone with an agent                                                            | As row 3.2.12, but close the tab instead of reloading, then open the dashboard again                                             | to do                            |
-| 6c.7  | Kinan                                                                           | Engage the kill switch on an agent, then Release it                                                                              | to do                            |
-| 6c.8  | Kinan + a User                                                                  | With the User's conversation with an agent open, unassign that agent from them in _Accounts_                                     | to do                            |
-| 6c.9  | A User                                                                          | In _Rule requests_, paste a reason longer than 500 characters and submit                                                         | to do                            |
-| 6c.10 | A User with an agent, an Administrator, and a Viewer, each on their own machine | The User asks the agent for something no rule covers                                                                             | to do                            |
-| 6c.11 | A User with an agent                                                            | Ask for something no rule covers, and while its card is up press Cancel on the task in the conversation                          | to do                            |
-| 6c.12 | Kinan + a User with an agent                                                    | The User asks for something no rule covers. While the card is up on the User's screen, change the User to a Viewer in _Accounts_ | to do                            |
-| 6c.13 | Kinan + a User with an agent                                                    | The User asks for something no rule covers. While its card is up, Kinan engages the kill switch on that agent                    | to do                            |
+| 6c.5  | Kinan                                                                           | While signed in, stop the Gateway for a minute, then start it again                                                              | done                             |
+| 6c.6  | Anyone with an agent                                                            | As row 3.2.12, but close the tab instead of reloading, then open the dashboard again                                             | done                             |
+| 6c.7  | Kinan                                                                           | Engage the kill switch on an agent, then Release it                                                                              | done                             |
+| 6c.8  | Kinan + a User                                                                  | With the User's conversation with an agent open, unassign that agent from them in _Accounts_                                     | done                             |
+| 6c.9  | A User                                                                          | In _Rule requests_, paste a reason longer than 500 characters and submit                                                         | done                             |
+| 6c.10 | A User with an agent, an Administrator, and a Viewer, each on their own machine | The User asks the agent for something no rule covers                                                                             | done                             |
+| 6c.11 | A User with an agent                                                            | Ask for something no rule covers, and while its card is up press Cancel on the task in the conversation                          | done                             |
+| 6c.12 | Kinan + a User with an agent                                                    | The User asks for something no rule covers. While the card is up on the User's screen, change the User to a Viewer in _Accounts_ | done                             |
+| 6c.13 | Kinan + a User with an agent                                                    | The User asks for something no rule covers. While its card is up, Kinan engages the kill switch on that agent                    | done                             |
 
 ## 6d. Rows from the work after the push (2026-09-13 and 14)
 
 | #     | Who                   | Do this                                                                                                                                                | Status |
 | ----- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| 6d.1  | Mohammad              | Add an allow rule for one agent with a 60-minute lifetime, then add the identical rule with no lifetime                                                | to do  |
-| 6d.2  | Mohammad              | Use Allow a folder, except… for src with no exceptions                                                                                                 | to do  |
-| 6d.3  | Malek, then Mohammad  | Malek requests a command rule with the pattern ls (no anchors) for his agent. Mohammad reads the pending row                                           | to do  |
-| 6d.4  | Malek, then Mohammad  | Mohammad adds a temporary rule ^pwd$ for Malek's agent. Malek requests the same pattern for the same agent. Mohammad reads the pending row             | to do  |
-| 6d.5  | Malek, then Mohammad  | In _Rule requests_, Request a change for one agent: your agent, posture, Monitor, a reason. Mohammad approves it                                       | to do  |
-| 6d.6  | Malek                 | Open the value list for a posture in that form                                                                                                         | to do  |
-| 6d.7  | Malek                 | With curl and your session, POST /control-ui/governance/rule-requests with { "agentId": "<yours>", "setting": "mode", "value": "off", "reason": "test… | to do  |
-| 6d.8  | Malek, then Mohammad  | Request a path rule, choose read only in the new _Read or write_ box, and submit. Mohammad reads the row and approves                                  | to do  |
-| 6d.9  | A User with no agents | Look at _Rule requests_                                                                                                                                | to do  |
-| 6d.10 | Kinan                 | Press Lock down in the kill switch                                                                                                                     | to do  |
-| 6d.11 | Malek, then Mohammad  | Malek requests a path rule for his agent. Mohammad removes that agent with delete (not unregister), then reads _Rule requests_                         | to do  |
-| 6d.12 | Kinan, then Mohammad  | Kinan switches off the privilege-escalation denial. Mohammad opens Policy                                                                              | to do  |
-| 6d.13 | Malek                 | Start a task on your agent, then open _Active agent sessions_ while it runs                                                                            | to do  |
-| 6d.14 | Malek, then Mohammad  | After 6d.11, Mohammad registers a new agent under the deleted agent's name, then reads _Rule requests_ again                                           | to do  |
-| 6d.15 | Malek, then Mohammad  | Malek prompts his agent into an escalation and leaves the card waiting. Mohammad deletes the agent and registers a new one under the same name within… | to do  |
-| 6d.16 | Mohammad              | With a question waiting in _Awaiting your decision_ for an agent, delete that agent, register a new one under the same name, then press Allow on the…  | to do  |
+| 6d.1  | Mohammad              | Add an allow rule for one agent with a 60-minute lifetime, then add the identical rule with no lifetime                                                | done   |
+| 6d.2  | Mohammad              | Use Allow a folder, except… for src with no exceptions                                                                                                 | done   |
+| 6d.3  | Malek, then Mohammad  | Malek requests a command rule with the pattern ls (no anchors) for his agent. Mohammad reads the pending row                                           | done   |
+| 6d.4  | Malek, then Mohammad  | Mohammad adds a temporary rule ^pwd$ for Malek's agent. Malek requests the same pattern for the same agent. Mohammad reads the pending row             | done   |
+| 6d.5  | Malek, then Mohammad  | In _Rule requests_, Request a change for one agent: your agent, posture, Monitor, a reason. Mohammad approves it                                       | done   |
+| 6d.6  | Malek                 | Open the value list for a posture in that form                                                                                                         | done   |
+| 6d.7  | Malek                 | With curl and your session, POST /control-ui/governance/rule-requests with { "agentId": "<yours>", "setting": "mode", "value": "off", "reason": "test… | done   |
+| 6d.8  | Malek, then Mohammad  | Request a path rule, choose read only in the new _Read or write_ box, and submit. Mohammad reads the row and approves                                  | done   |
+| 6d.9  | A User with no agents | Look at _Rule requests_                                                                                                                                | done   |
+| 6d.10 | Kinan                 | Press Lock down in the kill switch                                                                                                                     | done   |
+| 6d.11 | Malek, then Mohammad  | Malek requests a path rule for his agent. Mohammad removes that agent with delete (not unregister), then reads _Rule requests_                         | done   |
+| 6d.12 | Kinan, then Mohammad  | Kinan switches off the privilege-escalation denial. Mohammad opens Policy                                                                              | done   |
+| 6d.13 | Malek                 | Start a task on your agent, then open _Active agent sessions_ while it runs                                                                            | done   |
+| 6d.14 | Malek, then Mohammad  | After 6d.11, Mohammad registers a new agent under the deleted agent's name, then reads _Rule requests_ again                                           | done   |
+| 6d.15 | Malek, then Mohammad  | Malek prompts his agent into an escalation and leaves the card waiting. Mohammad deletes the agent and registers a new one under the same name within… | done   |
+| 6d.16 | Mohammad              | With a question waiting in _Awaiting your decision_ for an agent, delete that agent, register a new one under the same name, then press Allow on the…  | done   |
 
 ## 6e. Rows from the live check of 2026-09-19
 
 | #    | Who                            | Do this                                                                                                                                                | Status |
 | ---- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| 6e.1 | Kinan, at the VPS's terminal   | Let an escalation lapse unanswered, then read the Gateway log (journalctl --user -u openclaw-gateway or the log file)                                  | to do  |
-| 6e.2 | Malek, as the Viewer           | Read What this account can do in Identity, then Rule requests                                                                                          | to do  |
-| 6e.3 | Mohammad                       | In Request a change for one agent, open the agent list, on an installation where OpenClaw has an agent governance never registered (main, if nobody r… | to do  |
-| 6e.4 | Malek, then Mohammad           | Malek gets his agent to attempt something no rule covers and presses Always allow on the card; Mohammad opens _Rule requests_                          | to do  |
-| 6e.5 | Mohammad                       | On his own agent's row press Edit…, change the display name, Save name                                                                                 | to do  |
-| 6e.6 | Kinan, with Mohammad and Malek | Edit… on Mohammad's agent, choose a new owner, Change owner                                                                                            | to do  |
+| 6e.1 | Kinan, at the VPS's terminal   | Let an escalation lapse unanswered, then read the Gateway log (journalctl --user -u openclaw-gateway or the log file)                                  | done   |
+| 6e.2 | Malek, as the Viewer           | Read What this account can do in Identity, then Rule requests                                                                                          | done   |
+| 6e.3 | Mohammad                       | In Request a change for one agent, open the agent list, on an installation where OpenClaw has an agent governance never registered (main, if nobody r… | done   |
+| 6e.4 | Malek, then Mohammad           | Malek gets his agent to attempt something no rule covers and presses Always allow on the card; Mohammad opens _Rule requests_                          | done   |
+| 6e.5 | Mohammad                       | On his own agent's row press Edit…, change the display name, Save name                                                                                 | done   |
+| 6e.6 | Kinan, with Mohammad and Malek | Edit… on Mohammad's agent, choose a new owner, Change owner                                                                                            | done   |
 
 ## 6f. Rows from T70: every rule says why it exists (2026-09-27)
 
