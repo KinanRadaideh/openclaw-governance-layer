@@ -5,7 +5,7 @@ added from `T47-RESULTS-VIEWER.md` and `T47-RESULTS-TOGETHER.md`, both run 2026-
 has the full wording and what to expect; this is the index. Rows marked recorded or done are in
 the results files; **to do** means nothing is recorded yet.
 
-**283 rows: 230 recorded or done, 53 to do.**
+**297 rows: 246 recorded or done, 51 to do.**
 
 ### 1.1 Identity and the page itself
 
@@ -146,7 +146,7 @@ the results files; **to do** means nothing is recorded yet.
 
 | #     | Who                      | Do this                                                     | Status                                                       |
 | ----- | ------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------ |
-| 2.4.1 | sign in as Administrator | Add an allow rule for ^ls( .*)?$ binding every agent        | recorded: Pass                                               |
+| 2.4.1 | sign in as Administrator | Add an allow rule for `^ls( .*)?$` binding every agent      | recorded: Pass                                               |
 | 2.4.2 | sign in as Administrator | Add the same rule again                                     | recorded: Pass (two-step; plan wording out of dat…           |
 | 2.4.3 | sign in as Administrator | Add a rule with a broken regular expression                 | recorded: Pass                                               |
 | 2.4.4 | sign in as Administrator | Add a rule with a pattern designed to be slow, e.g. ^(a+)+$ | recorded: Pass                                               |
@@ -373,12 +373,12 @@ the results files; **to do** means nothing is recorded yet.
 
 | #    | Who                                | Do this                                                                                                                                              | Status |
 | ---- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| 6f.1 | Malek, as the User                 | In Add a rule, fill the pattern and your agent, leave Rule description (required) empty, then type only spaces, then a real sentence; press Add rule | to do  |
-| 6f.2 | Mohammad                           | Add a global rule (agent left blank) with a description, then Allow a folder with one exception, filling Why this folder is allowed (required)       | to do  |
-| 6f.3 | Mohammad                           | Reload the page. Type a few words of a description into Find a rule; then words from a shipped rule, e.g. _privilege escalation_                     | to do  |
-| 6f.4 | Mohammad                           | Audit ledger → Policy changes; then remove the global rule and look again; then Verify chain integrity                                               | to do  |
-| 6f.5 | Malek's second account, the Viewer | Open Policy                                                                                                                                          | to do  |
-| 6f.6 | Kinan, with curl                   | POST policy/rules with no description, with " ", and with 501 characters                                                                             | to do  |
+| 6f.1 | Malek, as the User                 | In Add a rule, fill the pattern and your agent, leave Rule description (required) empty, then type only spaces, then a real sentence; press Add rule | done   |
+| 6f.2 | Mohammad                           | Add a global rule (agent left blank) with a description, then Allow a folder with one exception, filling Why this folder is allowed (required)       | done   |
+| 6f.3 | Mohammad                           | Reload the page. Type a few words of a description into Find a rule; then words from a shipped rule, e.g. _privilege escalation_                     | done   |
+| 6f.4 | Mohammad                           | Audit ledger → Policy changes; then remove the global rule and look again; then Verify chain integrity                                               | done   |
+| 6f.5 | Malek's second account, the Viewer | Open Policy                                                                                                                                          | done   |
+| 6f.6 | Kinan, with curl                   | POST policy/rules with no description, with " ", and with 501 characters                                                                             | done   |
 
 ## 6g. Rows from the QAs of 2026-09-27 to 2026-10-09 (findings 381–421, T73, T76, T78, decisions (ii) and C, T75)
 
@@ -395,7 +395,7 @@ the results files; **to do** means nothing is recorded yet.
 | 6g.9  | A second Administrator    | Try to assign one of your agents to a User who answers to Mohammad                                                               | to do                                     |
 | 6g.10 | Mohammad                  | Add a rule for zetta when the agent is zeta                                                                                      | to do                                     |
 | 6g.11 | Kinan, as Root            | Register an unregistered host agent, choosing Mohammad in the owner picker                                                       | to do                                     |
-| 6g.12 | Mohammad, then Malek      | Mohammad cancels a task Malek started, from Active agent sessions                                                                | to do                                     |
+| 6g.12 | Mohammad, then Malek      | Mohammad cancels a task Malek started, from Active agent sessions                                                                | done                                      |
 | 6g.13 | Mohammad                  | Reject a rule request with a note                                                                                                | to do                                     |
 | 6g.14 | Malek                     | Lock your agent down, then send it a prompt                                                                                      | to do                                     |
 | 6g.15 | Kinan                     | Fail Malek's sign-in five times, then set him a new password                                                                     | to do                                     |
@@ -459,3 +459,22 @@ the results files; **to do** means nothing is recorded yet.
 | 6i.17 | Mohammad | Use Allow a folder, except…, remove the exception, read the grant's title (2.4.8)                     | done: VPS retest passed 2026-11-24               |
 | 6i.18 | Mohammad | Open a pending rule request and answer several escalations with Always allow (2.7.1, 2.7.8)           | done for the clipping; stacked notices not tried |
 | 6i.19 | Malek    | After an Administrator denies an escalation, read the agent's explanation to the User (2.7.9, 2.7.9c) | done: VPS retest passed 2026-11-24               |
+
+## 6j. Retests of the fixes of 2026-11-28
+
+| #     | Who                     | Do this                                                    | Status                                 |
+| ----- | ----------------------- | ---------------------------------------------------------- | -------------------------------------- |
+| 6j.1  | A User, then Admin1     | Would allow on a lapsed read, then approve (finding 458)   | to do                                  |
+| 6j.2  | A User                  | Cancel an ended task, then start a new one (finding 459)   | to do                                  |
+| 6j.3  | A User, Admin1          | Admin1 cancels a streaming story (finding 460)             | done: confirmed live 2026-11-28 (6c.6) |
+| 6j.4  | Kinan at the VPS        | Curl loop during an 8000-word story (finding 461)          | done: confirmed live 2026-11-28        |
+| 6j.5  | Admin1                  | Agent permissions: look up one agent, type another id      | to do                                  |
+| 6j.6  | Admin1                  | Remove a rule whose description ends with a full stop      | to do                                  |
+| 6j.7  | A User                  | Send a prompt and watch the turn before the reply          | done: confirmed live 2026-11-28        |
+| 6j.8  | A User                  | Close the tab mid-task and reopen                          | done: confirmed live 2026-11-28 (6c.6) |
+| 6j.9  | Admin1                  | Read a rule from an approved request or a folder grant     | done: confirmed live 2026-11-28 (6f.2) |
+| 6j.10 | Admin1                  | Lock down agents with and without their own name           | done: confirmed live 2026-11-28        |
+| 6j.11 | Admin1                  | A temporary rule, then the same with no lifetime           | done: confirmed live 2026-11-28        |
+| 6j.12 | A User                  | Cancel a task once text has streamed                       | done: confirmed live 2026-11-28        |
+| 6j.13 | Admin1                  | Audit ledger filter names                                  | done: confirmed live 2026-11-28        |
+| 6j.14 | Malek, Kinan at the VPS | Lock down with a card waiting, under a CPU profile (6c.13) | to do: 1,393.8 ms open                 |
