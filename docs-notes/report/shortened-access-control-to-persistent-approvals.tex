@@ -1,0 +1,322 @@
+\subsection{Access Control Model}
+\label{sec:gov-rbac}
+
+Access control combines the four roles introduced in Section~\ref{sec:prelim-des} with agent assignment and ownership. Permission checks establish both the permitted operation and its targets. Every policy response, including change responses, passes through \texttt{policyViewFor}, exposing global rules and the rules and settings of agents in the reader's scope. Only Root receives per-account escalation settings.
+
+\subsubsection{Role Hierarchy}
+\label{sec:gov-role-hierarchy}
+
+Higher tiers inherit lower-tier capabilities, subject to assignment and ownership. Table~\ref{tab:gov-role-capabilities} summarizes these permissions. \textit{Assigned} means the account's assigned agents. \textit{Organization} means all registered organization agents.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{\textcolor{black}{Summary of governance capabilities by role.}}
+\label{tab:gov-role-capabilities}
+\color{black}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}
+>{\raggedright\arraybackslash}p{0.14\textwidth}
+>{\raggedright\arraybackslash}p{0.14\textwidth}
+>{\raggedright\arraybackslash}p{0.16\textwidth}
+>{\raggedright\arraybackslash}p{0.14\textwidth}@{}}
+\toprule
+Capability & Viewer & User & Administrator & Root \\
+\midrule
+Read policy and effective permissions & Assigned and global & Assigned and global & Organization & Organization \\
+Read ledger entries & Assigned and shared policy, masked & Assigned and shared policy; peer prompts masked & Organization, full & Organization, full \\
+Verify ledger integrity & Yes & Yes & Yes & Yes \\
+Prompt agents and stop execution & No & Assigned & Organization & Organization \\
+Write agent-scoped rules and folder grants & No & Assigned, if enabled & Organization & Organization \\
+Change agent governance settings & No & Assigned timeout only & Organization & Organization \\
+Register agents & No & No & Owned & All \\
+Assign eligible agents to accounts & No & No & Own staff & All \\
+Rename, transfer, unregister, or delete agents & No & No & Owned & All \\
+See integrity alerts & No & No & Yes & Yes \\
+Acknowledge an integrity alert & No & No & No & Yes \\
+Manage accounts, core controls, and backend configuration & No & No & No & Yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Viewers read policy, verify ledger integrity, and inspect assigned-agent records and shared installation-policy events with resource and model intent masked. Administrator or Root assignment determines visibility, replacing Chapter~1's proposed Root selection of individual logs. Users can prompt assigned agents, inspect their runs and their own conversations, cancel their own prompts, and stop or release assigned agents.
+
+Users can write assigned-agent rules and folder grants unless Root disables \texttt{canAuthorPolicy}. Disabling it leaves prompting, emergency controls, and rule requests available; an Administrator reviews those requests. Chapter~1 assigned this account-level choice to Administrators. The developed system gives it to Root because it changes personal authority. Users may also set assigned-agent approval timeouts. Posture and escalation changes require Administrator or Root.
+
+Administrators operate agents and govern policy throughout the organization. Lifecycle changes require ownership, and assignments are limited to their managed Users and Viewers. Users may answer ordinary held actions. An escalated read into another agent's workspace can be allowed only by that workspace's owning Administrator or Root; other authorized respondents may deny it. Root can operate every agent and manage accounts, backend configuration, and eligible core-rule switches.
+
+The organization has one Root. Guards prevent a second Root, demotion, or individual deletion. Root removal requires deleting the organization and typing Root's username to confirm. This removes accounts and registered agents, keeping the ledger and submitted attachments as evidence. Sessions are revoked before each account is removed. Failed revocation blocks that deletion; agents removed earlier are already gone, and the response reports the partial outcome. Figure~\ref{fig:gov-rbac} shows the capability hierarchy.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=5mm]
+  \node[gbox, minimum width=86mm] (v)
+    {\textbf{Viewer}, read policy, read sanitized ledger, verify chain};
+  \node[gbox, minimum width=86mm, above=of v] (u)
+    {\textbf{User}, \textit{and} prompt, govern, and stop assigned agents};
+  \node[gbox, minimum width=86mm, above=of u] (a)
+    {\textbf{Administrator}, \textit{and} manage organization policy and owned-agent lifecycle};
+  \node[gbox, minimum width=86mm, above=of a] (r)
+    {\textbf{Root}, \textit{and} manage accounts, core controls, backends, and deployment settings};
+  \draw[gflow] (v) -- (u);
+  \draw[gflow] (u) -- (a);
+  \draw[gflow] (a) -- (r);
+  \node[gnote, rotate=90] at ([xshift=6mm]a.east |- u) {inherits};
+\end{tikzpicture}
+\caption{Role hierarchy}
+\label{fig:gov-rbac}
+\end{figure}
+
+\FloatBarrier
+
+\subsubsection{Two-Gate Authentication}
+\label{sec:two-gt-auth}
+
+Gateway authentication protects the interface; governance authentication identifies its operator (Section~\ref{sec:gov-operator-identity} and Figure~\ref{fig:gov-architecture}). Every governance request, including login and bootstrap, passes the Gateway check. A valid device token avoids a failed shared-secret penalty; credentials failing both checks receive the applicable brute-force penalty. Bootstrap creates the first organization and Root and is rejected once an organization exists.
+
+Governance login verifies salted \texttt{scrypt} password hashes using timing-safe comparison. Unknown usernames receive decoy derivation and the same invalid-credentials response. Five failures for a normalized username within fifteen minutes trigger a fifteen-minute lockout. The process-local throttle holds at most 1,000 keys and resets on restart. Successful login or Root password reset clears that account's failures. Authentication logging is best-effort. Failure records are bounded, and excess attempts are summarized in a later event. A restart can discard an unsent summary.
+
+Login issues a random 256-bit token valid for twelve hours. Before delivery, the account is reread under lock. An intervening deletion or password change revokes the token and rejects sign-in; otherwise, the session receives current authority. The browser cookie, \texttt{oc\_gov\_session}, uses \texttt{HttpOnly} and \texttt{SameSite=Strict}. It omits \texttt{Secure} to support HTTP loopback and SSH forwarding. Malformed percent encoding is treated as an absent cookie, and governance responses use \texttt{Cache-Control: no-store}.
+
+Persistent sessions store SHA-256 token fingerprints, expiry, and account authority, including role, organization, assignments, manager, and authoring permission. Requests check the cookie fingerprint and expiry. Sessions survive ordinary restarts; sign-out revokes the current token. Authority changes first narrow sessions to the intersection of old and proposed access, then write the account, then grant updated session authority. Failure before the account write leaves the account unchanged. A failed final grant leaves the completed account change with narrower sessions until sign-in. The response, dashboard, and ledger report that state.
+
+Password changes revoke sessions under the account lock before storing the new hash; revocation failure leaves the password unchanged. Account deletion checks removal conditions, revokes sessions, and removes the record. A second sweep catches concurrently issued sessions. Subsequent conversation cleanup, escalation-override removal, or audit failure is reported as completed deletion with unfinished cleanup, which Root can retry.
+
+A \texttt{governance\_login\_required} response clears dashboard governance state and opens sign-in. Other HTTP 401 responses show Gateway reconnection status and keep the governance session available for reuse after reconnection.
+
+\subsubsection{Ownership and Assignment}
+\label{sec:gov-ownership-assignment}
+
+Ownership controls lifecycle responsibility. The owner is an Administrator or Root in the same organization, and ownership checks protect renaming, transfer, unregistration, deletion, and secondary-runtime permission. Transfer also moves authority to approve another agent's escalated read into that workspace (Section~\ref{sec:gov-escalation-routing}).
+
+Assignment delegates operational access to Users and Viewers. Under registry and account locks, the proposed list is checked against the receiving account's organization and manager. Agents must belong to that manager or Root; Root-owned agents can cross Administrator groups. Multiple assignments do not change ownership. Administrators assign only their own staff and cannot create, delete, re-role, or reset accounts, which are Root operations.
+
+Cross-store operations lock registry, accounts, then sessions. Transfer releases ineligible holders before writing the new owner; transfer to Root releases existing managed assignments, and unregistration releases every holder. The same locks protect the requirement that Administrators own no agents before demotion or deletion. Moving a managed account rechecks assignments against its new manager. Crossing between managed and elevated roles clears assignments, preventing old delegation from reactivating after later demotion.
+
+Separate file stores cannot commit these changes in one transaction, so write order limits access after partial failure. A failed owner write can leave fewer holders under the old owner. A failed session grant can leave narrower sessions until sign-in, with unfinished updates reported. Assignment, ownership, role, and management changes enter the ledger with the previous and new values needed to reconstruct delegated access.
+
+\FloatBarrier
+
+\subsection{Prompt Execution Path}
+\label{sec:gov-promptpath}
+
+Dashboard prompting requires User tier or higher and an agent within scope. The route validates tier, scope, organization, and input limits before recording the request. Lockdown prevents a model call, and the dashboard keeps the typed prompt with the blocking reason. Otherwise, the account-attributed ledger entry and conversation turn precede capacity admission, documenting attempts even when no slot is free.
+
+Admission permits two dashboard prompts per account and six per installation, with no queue. Each run has a five-minute timer and abort controller. Closing the tab does not cancel it; the conversation and active-run view provide access afterward. An agent-and-account session key separates conversations and identifies the sender's escalation setting. Requests are limited to 64\,KiB, stored dashboard prompts are redacted and capped at 8,000 characters, and ledger field limits apply separately. Up to ten attachments supply store-verified metadata to the ledger; their contents do not reach the model.
+
+The runner enters the host's ordinary execution path through \texttt{agentCommandFromIngress}, with \texttt{senderIsOwner} set to false and model override disabled. It uses the configured model, disables messaging-channel delivery, and streams redacted reply snapshots over the POST request. The conversation and ledger store the final reply or failure under the run identifier.
+
+After abort, the system attempts to append an aborted assistant turn before returning the outcome if the host transcript still ends with the stopped request. Partial reply text or a stopped-request message closes that turn so the next prompt does not replay it. Persistence failure is logged and does not change the stop outcome. Figure~\ref{fig:gov-promptpath} shows validation, recording, admission, execution, and closure.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm and 7mm,
+  every node/.append style={execute at begin node={\hyphenpenalty=10000\relax}}]
+  \tikzset{pStep/.style={gbox, text width=26mm, minimum height=14mm,
+    font=\scriptsize}}
+  \node[pStep] (auth) {Check role, agent scope, organization, and limits};
+  \node[pStep, right=of auth, draw=orange!70!black, fill=orange!11] (lock)
+    {Agent locked down?};
+  \node[pStep, right=of lock] (record) {Record prompt and user turn, naming
+    the account};
+  \node[pStep, right=of record, draw=orange!70!black, fill=orange!11] (slot)
+    {Execution slot free?};
+  \node[pStep, below=9mm of slot, text width=31mm] (ingress)
+    {\texttt{agentCommandFromIngress} with \texttt{senderIsOwner = false}};
+  \node[pStep, left=of ingress] (run) {Ordinary agent run, governed tool
+    calls};
+  \node[pStep, left=of run] (finish) {\textcolor{black}{Store outcome and close a stopped transcript turn}};
+  \node[gnote, above=3mm of auth] (n1) {invalid: 400 or 403};
+  \node[gnote, above=3mm of lock] (n2) {yes: denied attempt recorded};
+  \node[gnote, above=3mm of slot] (n3) {no: capacity refusal recorded};
+  \draw[gflow] (auth) -- (lock);
+  \draw[gflow] (lock) -- node[above, font=\scriptsize] {no} (record);
+  \draw[gflow] (record) -- (slot);
+  \draw[gflow] (slot) -- node[right, font=\scriptsize] {yes} (ingress);
+  \draw[gflow] (ingress) -- (run);
+  \draw[gflow] (run) -- (finish);
+  \draw[gflow, dashed] (auth) -- (n1);
+  \draw[gflow, dashed] (lock) -- (n2);
+  \draw[gflow, dashed] (slot) -- (n3);
+\end{tikzpicture}
+\caption{The governed prompt path}
+\label{fig:gov-promptpath}
+\end{figure}
+
+Prompts outside the dashboard enter the ledger at host turn entry points under \texttt{host-prompt}, covering chat and messaging, command-line and HTTP clients, scheduled jobs, voice consults, and session companion questions. Human or job-creator text is redacted and bounded, identifying its channel or job. Host-generated memory, heartbeat, compaction-flush, skill-review, and plugin-background prompts are represented by descriptive facts and HMAC-SHA256 fingerprints under the installation key, excluding their words. Inter-agent messages carry redacted text and their declared session origin, distinguishing them from human prompts. These representations limit copied conversation and file contents in the ledger (Section~\ref{sec:gov-ledger-sanitization}).
+
+\FloatBarrier
+
+\subsection{Session Control}
+\label{sec:gov-killswitch}
+
+Requirement~7 is addressed through single-prompt cancellation and an emergency stop that stores lockdown and terminates an agent's running work. Table~\ref{tab:gov-session-controls} compares their reach. Cancellation records the requesting account, also naming it in the sender's conversation when another authorized account stops the run. Canceled and timed-out runs show \textit{Stopping} until execution ends and the terminal outcome is recorded.
+
+\begin{table}[htbp]
+\centering
+\caption{\textcolor{black}{The two session controls.}}
+\label{tab:gov-session-controls}
+\small
+\color{black}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.19\textwidth}
+>{\raggedright\arraybackslash}p{0.34\textwidth}
+>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
+\toprule
+ & Cancel & Emergency kill switch \\
+\midrule
+Reach & One dashboard prompt & The agent's running tasks and background shell processes, plus future governed actions from it or locked descendants \\
+Who may use it & The sender, or Administrator or Root in the organization & A User for an assigned agent; Administrator or Root for any organization agent \\
+Later work & A new prompt can start. Successful transcript closure keeps the canceled request out of it & Blocked until lockdown is released. Stopped work is not restarted \\
+Ledger & Cancellation and requesting account & Lockdown, dispatch time, time to a confirmed stop or to the end of the confirmation wait, numbers of runs and processes stopped, and confirmation outcome \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Agent Lockdown}
+\label{sec:gov-agent-lockdown}
+
+Lockdown stores the agent identifier in organization policy, surviving ordinary Gateway restarts. The policy engine checks it before resource extraction and rule matching in both \texttt{enforce} and \texttt{monitor}; an allowance cannot override it.
+
+The engine follows the host's parent-agent lineage for up to sixteen levels, blocking descendants even under different identifiers. If lineage cannot be established when a hold exists, the call is blocked. The ledger distinguishes direct lockdown, inherited lockdown, and unreadable lineage.
+
+Approval handling rereads policy holdings before accepting an allow response. Lockdown makes outstanding approvals deny-only, preventing earlier requests from reopening execution. Release removes the hold and records the operator. It neither restarts work nor grants pending approvals. Successfully closed stopped turns are excluded from the next prompt.
+
+\subsubsection{Kill Switch}
+\label{sec:gov-kill-switch}
+
+The kill switch writes lockdown before dispatching termination, preventing new governed actions during the stop. It aborts dashboard and host runs associated with the agent, cancels background shell sessions, and forcefully ends their local process trees, skipping the usual grace period. Ordinary run abort can leave such sessions active, including commands backgrounded after the configured yield interval, ten seconds by default. Paired-node and container termination depend on their execution environments.
+
+Dispatch time measures the termination request. Confirmed-stop time begins before the lockdown write and ends when targeted runs stop executing and background processes exit, or the confirmation window closes. Gateway runs leave the live registry; dashboard runs settle but stay listed during reply storage. Probes run every 10 milliseconds against one two-second deadline. Active work, unavailable or failed probes, or an absent or failed Gateway terminator produce an unconfirmed result. If no work was in flight, no confirmation wait occurs. Both times, confirmation status, and stopped run and process counts reach the dashboard and ledger.
+
+Chapter~1 proposed signaling a separate agent process. In-process agents share the Gateway, so run aborts stop the selected work without ending other agents or the dashboard. Dispatch time cannot establish Requirement~7's one-second target. Chapter~4 reports both measurements. Ledger-write failure leaves lockdown and dispatched termination in effect and reports the missing entry alongside the stop outcome.
+
+The dashboard control stays available during other page operations. Agent creation can block the Gateway event loop, delaying stop handling until it responds. Chapter~4 reports warm and first-creation delays; removing this blocking work is future work. Figure~\ref{fig:gov-killswitch} separates lockdown, termination dispatch, and confirmation.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=6mm and 6mm]
+  \tikzset{ksstep/.style={gbox, text width=27mm, minimum height=17mm}}
+  \node[gbox, text width=21mm, minimum height=17mm] (press)
+    {Operator presses\\\textit{Lock down}};
+  \node[ksstep, right=of press, draw=orange!70!black, fill=orange!11] (lock)
+    {\textbf{1. Lockdown}\\\scriptsize agent added to\\\texttt{lockedAgents}};
+  \node[ksstep, right=of lock, draw=red!60!black, fill=red!8] (abort)
+    {\textbf{2. Termination}\\\scriptsize \textcolor{black}{abort runs and end background shell processes}};
+  \node[ksstep, right=of abort, draw=violet!65!black, fill=violet!9] (watch)
+    {\textbf{3. Confirmation}\\\scriptsize registries checked every 10\,ms
+     \textcolor{black}{including process exit, for up to 2\,s}};
+  \draw[gflow] (press) -- (lock);
+  \draw[gflow] (lock) -- (abort);
+  \draw[gflow] (abort) -- (watch);
+  % The two measured times.
+  \draw[decorate, decoration={brace, amplitude=4pt}]
+    ([yshift=2mm]abort.north west) -- ([yshift=2mm]abort.north east)
+    node[midway, above=3pt, font=\scriptsize] {dispatch time};
+  \draw[decorate, decoration={brace, amplitude=4pt}]
+    ([yshift=9mm]lock.north west) -- ([yshift=9mm]watch.north east)
+    node[midway, above=3pt, font=\scriptsize] {confirmed-stop time};
+  % Where the result goes.
+  \node[gstore, below=9mm of abort, text width=58mm] (out)
+    {Dashboard result and ledger entry \texttt{governance.agent.lock}:\\
+     \textcolor{black}{both times, runs aborted, processes ended, and stop confirmation}};
+  \draw[gflow] (watch.south) |- (out.east);
+\end{tikzpicture}
+\caption{Kill-switch dispatch and stop confirmation}
+\label{fig:gov-killswitch}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Human-in-the-Loop Approvals}
+\label{sec:gov-approvals}
+
+An unmatched action can enter human approval before default denial. The policy engine supplies the request and host approval machinery holds the call. Denial rules and lockdown do not become approval questions. \textit{Allow once} permits the current action, \textit{Always allow} also proposes a rule, and \textit{Deny} blocks it. The answer and final outcome enter the ledger.
+
+\subsubsection{Escalation Routing}
+\label{sec:gov-escalation-routing}
+
+Governance escalations are answered on the governance dashboard. A governance marker excludes them from general host approval surfaces and channel forwarding. \textit{Waiting for your answer} presents them to assigned Users and organization Administrators or Root. Chapter~1 directed every request to Administrators; assigned Users can answer ordinary actions because they operate the workload. Cards identify the originating conversation or chat channel, and dashboard conversations link to their requests.
+
+Chat requests follow the same route and account permissions. Their channel receives a best-effort notice identifying the action, dashboard location, and denial on no response. The host Control UI chat receives no channel-delivered notice. Unattended runs, such as jobs and heartbeats, are blocked immediately, with canceled requests listed in \textit{Awaiting your decision}. Plugin approvals from dashboard runs also use that dashboard route; other plugin and host exec approvals use their own surfaces.
+
+The first valid response resolves a request; later responses are rejected. Only the destination workspace's owning Administrator or Root can allow an escalated cross-agent read. Other accounts managing the requesting agent can deny it. Cards identify the destination owner and explain disabled allow buttons; server checks enforce the same restriction, including stored pending decisions.
+
+Agent and account escalation settings take the stricter choice: either immediate-denial setting blocks the action. Dashboard runs use their sender's setting; runs with no named governance sender use assigned accounts' settings. Table~\ref{tab:gov-escalation-settings} lists the controls. Timeouts deny the action and keep the request with its actual wait and ending. Later allowance files a rule request and does not execute the ended action.
+
+\begin{table}[htbp]
+\centering
+\caption{\textcolor{black}{Escalation settings and who may change them.}}
+\label{tab:gov-escalation-settings}
+\small
+\color{black}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.29\textwidth}
+>{\raggedright\arraybackslash}p{0.36\textwidth}
+>{\raggedright\arraybackslash}p{0.25\textwidth}@{}}
+\toprule
+Setting & Effect & Changed by \\
+\midrule
+Agent escalation (\texttt{agentAsk}) & Escalate on a miss or deny immediately & Administrator or Root \\
+Account escalation (\texttt{userAsk}) & Same choice for that account's work & Root \\
+Installation wait (\texttt{hitlTimeoutSeconds}) & Approval window; default 300 seconds & Administrator or Root \\
+Agent wait (\texttt{agentHitlTimeout}) & Overrides the installation window; listed per agent on the Policy page & Assigned User, Administrator, or Root \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Waiting times range from five seconds to 24 hours. Administrators can set the installation timeout alongside Root, extending Chapter~1's Root-only control to the approval workload Administrators manage.
+
+\subsubsection{Persistent Approvals}
+\label{sec:gov-persistent-approvals}
+
+\textit{Always allow} grants the current call and files a proposal for future permission. Chapter~1 proposed immediate rule installation. Separate Administrator or Root review follows the escalation response because assigned Users can authorize ordinary calls. The card explains that repeat execution under the proposed rule requires this approval.
+
+The proposal names the answering account and uses an escaped, anchored expression for the exact resource, scoped to the same agent and path-access direction. Cross-agent workspace reads require the destination owner or Root for either immediate allow choice. Subsequent review follows ordinary rule-authoring permissions. An Administrator or Root approves or rejects the proposal in \textit{Rule requests}, optionally adding a note of up to 500 characters visible to the requester and recorded in the ledger.
+
+A request or \textit{Always allow} card may propose a lifetime. The approver can change it or choose the default, no expiry. Dashboard presets span one hour to thirty days; valid durations supplied elsewhere display as submitted. Expiry starts at approval, excluding queue waiting, and is recorded in the decision entry. The rule description names the requester and reason. Only one approval or rejection applies, and approval fails if the agent was deleted or replaced after submission. Folder grants and assignments have no expiry and last until removed.
+
+Escalation-generated requests share an organization-wide queue allowance of 40 plus 20 per account; identical pending requests are deduplicated. If saving fails, the current once-only grant stands, and the dashboard reports a warning and does not present the rule as installed. Proposal failure cannot retract the permitted action. Figure~\ref{fig:gov-alwaysallow} shows this separation, with teal for the agent, orange for the responding operator, and blue for the rule approver.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=5mm and 5mm, every node/.append style={execute at begin node={\hyphenpenalty=10000\relax}}]
+  \tikzset{
+    aaAgent/.style={gbox, text width=29mm, minimum height=15mm,
+      draw=teal!65!black, fill=teal!9},
+    aaOperator/.style={gbox, text width=29mm, minimum height=15mm,
+      draw=orange!70!black, fill=orange!11},
+    aaAdmin/.style={gbox, text width=29mm, minimum height=15mm,
+      draw=blue!65!black, fill=blue!8}
+  }
+  \node[aaAgent] (miss) {\scriptsize Tool call matches no rule; policy
+    returns an approval request};
+  \node[aaOperator, right=of miss] (card) {\scriptsize Card shows
+    \textit{Allow once}, \textit{Always allow}, \textit{Deny}};
+  \node[aaOperator, right=of card] (press) {\scriptsize Operator presses
+    \textit{Always allow}};
+  \node[aaAgent, right=of press] (once) {\scriptsize \textcolor{black}{Current call permitted once}};
+  \node[aaAgent, below=10mm of once] (file) {\scriptsize Callback files a
+    \textcolor{black}{pending rule request naming the answering account and requested lifetime}};
+  \node[aaAdmin, left=of file] (review) {\scriptsize Administrator or Root
+    \textcolor{black}{reviews it and chooses the rule's lifetime in \textit{Rule requests}}};
+  \node[aaAdmin, left=of review] (rule) {\scriptsize \textcolor{black}{Approved: rule added with description and chosen expiry}};
+  \node[aaAgent, left=of rule] (later) {\scriptsize Later calls allowed by
+    the rule};
+  \draw[gflow] (miss) -- (card);
+  \draw[gflow] (card) -- (press);
+  \draw[gflow] (press) -- (once);
+  \draw[gflow, draw=red] (press.south) -- ++(0,-5mm) -| (file.north);
+  \draw[gflow] (file) -- (review);
+  \draw[gflow] (review) -- (rule);
+  \draw[gflow] (rule) -- (later);
+  \node[gnote, below=2mm of file, text width=34mm] {\textcolor{black}{queue full: the current grant
+    stands, and the dashboard reports that the request was not saved}};
+  \node[gnote, below=2mm of review, text width=27mm] {rejected: no rule is
+    written};
+\end{tikzpicture}}
+\caption{From \textit{Always allow} to an approved policy rule}
+\label{fig:gov-alwaysallow}
+\end{figure}
+
+\FloatBarrier
+

@@ -226,10 +226,10 @@ of`, `rather than`, and paired positive-negative claims can make every
 > explanation.
 
 > **Report-wide depth standard (2026-09-26):** Write every newly drafted or
-> revised report section at the level of detail established by the expanded
-> Rule Model section. Identify the component's role, then explain its current
-> implementation through the owning types, functions, files, stored fields,
-> evaluation order, defaults, and failure behavior that materially define it.
+> revised report section with enough detail to explain the design. Identify
+> the component's role, then explain the mechanism, defaults, evaluation order,
+> and failure behavior that materially define its operation. Mention functions
+> and files in passing when they help the reader locate the implementation.
 > Explain why consequential design choices exist and what security or operator
 > outcome they protect. Include a representative example when it clarifies how
 > the mechanism is used. Connect diagrams and code figures to the prose through
@@ -265,12 +265,33 @@ of`, `rather than`, and paired positive-negative claims can make every
 > tests when drafting the section so the report describes the rules that are
 > actually shipped rather than a copied or outdated inventory.
 
-> **Technical-specificity rule (2026-09-23):** Include exact function, module,
-> data-structure, protocol, and mechanism names when they are relevant to the
-> engineering point. Explain what an identifier does in plain language, but do
-> not replace a useful identifier with a generic phrase merely to make the
-> report sound less technical. For example, name
-> `runBeforeToolCallHook` when discussing the central pre-execution function.
+> **Design focus and technical specificity (Kinan, 2026-11-12):** Center report
+> prose on what the design does, how its mechanisms work together, and why its
+> consequential choices matter. Do not dwell on implementation details such as
+> functions and files; mention them briefly, usually once per mechanism, when
+> useful for locating the code. Include exact types, fields, protocol names,
+> and other identifiers only when they help explain behavior or a design
+> decision. Keep the explanation understandable to a reader who will not read
+> the source. Shorten repeated detail while keeping the explanatory power.
+> This rule takes precedence over earlier depth or specificity guidance where
+> they conflict.
+
+> **Table and figure captions (Kinan, 2026-11-12):** Apply to all report tables
+> and figures. Give each a short, descriptive title. For tables, place
+> `\caption{...}` and its `\label{...}` above the tabular content. For figures,
+> place them below the visual content. Always put the label after the caption.
+> Before shortening a caption, compare its explanation with the existing body
+> paragraphs. Add only information that is missing from the body; do not repeat
+> explanations already present. Put any missing interpretation or qualifications
+> into the relevant body paragraph, referring to the table or figure with
+> `\ref{...}`. Keep all substantive information across the body and visual;
+> do not delete it or shrink it into the caption.
+
+> **Figure placement (Kinan, 2026-11-12):** Place figures after the body text
+> that explains them. Introduce the mechanism and explain the sequence or
+> relationships shown before presenting the figure. A brief reference alone
+> does not replace that explanation. Keep the figure close to the relevant
+> prose, and choose float placement that does not move it ahead of that prose.
 
 > **Figures and source-code excerpts (2026-09-26):** Use diagrams and code
 > figures independently according to what makes the subject clearer. A section

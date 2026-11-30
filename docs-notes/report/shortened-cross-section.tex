@@ -1,0 +1,1094 @@
+\subsubsection{Folder Grants}
+
+A folder grant creates ordinary path rules from one operator request. One
+allowance covers the selected folder, and a denial covers each exception.
+Implemented by \texttt{grantFolderWithExceptions}, this operation uses the
+existing policy evaluation and rule-management controls.
+
+The request supplies a nonblank folder and a purpose of at most 500 characters,
+with up to fifty exceptions. It can name an agent and restrict the
+allowance to reads or writes. Rules generated for a named agent apply only to
+that agent. A User can create such a grant only for an assigned agent, and the
+agent must be registered in the organization. This is checked before any rule
+is written. Omitting the agent creates global rules and requires Administrator
+authority. The folder and exceptions undergo the same path normalization used during policy
+evaluation. Each exception is checked to equal the folder or lie beneath it. An
+exception outside it produces an error naming both paths before any rule is
+written.
+
+Generated patterns escape regular-expression characters and match the folder
+boundary. For example, \texttt{\^{}/srv/app(/\textbar\$)} covers
+\texttt{/srv/app} and its descendants, excluding a sibling such as
+\texttt{/srv/application}. Each pattern is validated before storage. Every
+rule's description contains the complete operator purpose and generated
+context identifying the grant or exception. Only that context is shortened
+when the stored description would exceed 1,000 characters.
+
+Exception denials cover both reads and writes, including when the allowance
+covers only one direction. This prevents another allowance from granting the
+excluded path through the other direction. The denials are written first,
+followed by the folder allowance. Each write is separate, so a later failure
+leaves completed denials in force and the allowance absent if it was not
+reached. Runtime precedence is independent of this creation order. Matching
+denials always take priority over allowances.
+
+The shared rule writer assigns each rule an identifier, creation time, and
+\texttt{admin} tier. Under the policy write lock, it checks the current rule
+count and detects conflicts, then records the addition in the audit ledger.
+Reported conflicts accompany the stored rule and do not cancel its creation.
+Each generated rule appears separately in the policy controls and can be
+removed independently. A change requires removal and replacement. Folder-grant
+rules have no expiry and apply until removed. Figure~\ref{fig:gov-foldergrant}
+summarizes this process.
+
+\begin{figure}[htbp]
+\centering
+\makebox[\textwidth][c]{%
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+  glab/.append style={font=\footnotesize},
+  gnote/.append style={font=\footnotesize\itshape},
+  node distance=10mm and 14mm,
+  fgInput/.style={
+    gbox,
+    draw=blue!65!black,
+    fill=blue!8,
+    text=blue!30!black,
+    text width=43mm,
+    minimum height=25mm
+  },
+  fgCheck/.style={
+    gbox,
+    draw=orange!70!black,
+    fill=orange!10,
+    text=orange!35!black,
+    text width=52mm,
+    minimum height=31mm
+  },
+  fgDecision/.style={
+    gdec,
+    draw=orange!75!black,
+    fill=orange!13,
+    text=orange!35!black,
+    aspect=2.0
+  },
+  fgReject/.style={
+    gbox,
+    draw=red!60!black,
+    fill=red!8,
+    text=red!35!black,
+    text width=34mm,
+    minimum height=18mm
+  },
+  fgPrepare/.style={
+    gbox,
+    draw=violet!65!black,
+    fill=violet!9,
+    text=violet!35!black,
+    text width=55mm,
+    minimum height=24mm
+  },
+  fgDeny/.style={
+    gbox,
+    draw=red!60!black,
+    fill=red!8,
+    text=red!35!black,
+    text width=57mm,
+    minimum height=32mm
+  },
+  fgAllow/.style={
+    gbox,
+    draw=green!55!black,
+    fill=green!10,
+    text=green!28!black,
+    text width=57mm,
+    minimum height=32mm
+  },
+  fgStore/.style={
+    gstore,
+    draw=cyan!55!black,
+    fill=cyan!7,
+    text=cyan!25!black,
+    text width=57mm,
+    minimum height=24mm
+  },
+  fgPartial/.style={
+    gbox,
+    dashed,
+    draw=orange!70!black,
+    fill=orange!5,
+    text=orange!35!black,
+    text width=57mm,
+    minimum height=24mm
+  },
+  fgRuntime/.style={
+    gbox,
+    draw=black!35,
+    fill=black!2,
+    rounded corners=2pt,
+    text width=122mm,
+    font=\footnotesize,
+    inner sep=6pt
+  }
+]
+
+  \node[fgInput] (input)
+    {\textbf{Folder-grant request}\\[2pt]
+     \footnotesize purpose: deploy the web app\\
+     \footnotesize folder: \texttt{/srv/app}\\
+     \footnotesize exception: \texttt{/srv/app/secrets}\\
+     \footnotesize optional: agent scope and read/write access};
+
+  \node[fgCheck, right=of input] (checks)
+    {\textbf{Request-wide checks}\\[2pt]
+     \footnotesize folder is nonblank\\
+     \footnotesize purpose is present and at most 500 characters\\
+     \footnotesize no more than 50 exceptions\\
+     \footnotesize \textcolor{black}{a named agent is registered}\\
+     \footnotesize normalize the folder and every exception\\
+     \footnotesize every exception is inside the folder};
+
+  \node[fgDecision, right=of checks] (valid)
+    {all checks\\pass?};
+
+  \node[fgReject, right=of valid] (reject)
+    {\textbf{REFUSED}\\[2pt]
+     \footnotesize \texttt{FolderGrantError}\\
+     \footnotesize no policy rule is written};
+
+  \node[fgPrepare, below=23mm of valid] (prepare)
+    {\textbf{Prepare rule data}\\[2pt]
+     \footnotesize derive global or agent-specific scope\\
+     \footnotesize create one description for each rule\\
+     \footnotesize retain the complete operator purpose};
+
+  \node[fgDeny, below left=15mm and 16mm of prepare] (deny)
+    {\textbf{1. CREATE EXCEPTION DENIALS}\\[2pt]
+     \footnotesize one rule for each normalized exception\\
+     \texttt{\^{}/srv/app/secrets(/\textbar\$)}\\
+     \footnotesize validate pattern, then call
+     \texttt{addRuleChecked}\\
+     \footnotesize applies to both reads and writes};
+
+  \node[fgAllow, below right=15mm and 16mm of prepare] (allow)
+    {\textbf{2. CREATE FOLDER ALLOWANCE}\\[2pt]
+     \footnotesize one rule for the normalized folder\\
+     \texttt{\^{}/srv/app(/\textbar\$)}\\
+     \footnotesize validate pattern, then call
+     \texttt{addRuleChecked}\\
+     \footnotesize may be restricted to read or write};
+
+  \node[fgPartial, below=14mm of deny] (partial)
+    {\textbf{Failure after creation begins}\\[2pt]
+     \footnotesize completed denials remain stored\\
+     \footnotesize the allowance is absent if it was not reached\\
+     \footnotesize no rollback combines the writes};
+
+  \node[fgStore, below=14mm of allow] (stored)
+    {\textbf{Stored policy rules}\\[2pt]
+     \footnotesize tier: \texttt{admin}\\
+     \footnotesize independent identifiers and conflict results\\
+     \footnotesize separately visible and removable};
+
+  \coordinate (bottommid)
+    at ($(partial.south)!0.5!(stored.south)$);
+
+  \node[fgRuntime, below=12mm of bottommid] (runtime)
+    {\textbf{Later policy evaluation}\quad
+     A matching denial is evaluated before any allowance.
+     Creation order controls partial-write safety. It does not determine
+     runtime precedence.};
+
+  \draw[gflow, draw=blue!55!black]
+    (input) -- (checks);
+
+  \draw[gflow, draw=orange!65!black]
+    (checks) -- (valid);
+
+  \draw[gflow, draw=red!55!black]
+    (valid) --
+    node[glab, above, text=red!35!black] {no}
+    (reject);
+
+  \draw[gflow, draw=violet!55!black]
+    (valid.south) --
+    node[glab, right, text=violet!35!black] {yes}
+    (prepare.north);
+
+  \draw[gflow, draw=red!55!black]
+    (prepare.south) -- ++(0,-4mm) -| (deny.north);
+
+  \draw[gflow, draw=green!50!black]
+    (deny) --
+    node[glab, above] {after all exceptions}
+    (allow);
+
+  \draw[gflow, draw=cyan!50!black]
+    (allow) -- (stored);
+
+  \draw[gdash, draw=orange!65!black]
+    (deny) --
+    node[glab, left] {later failure}
+    (partial);
+
+  \draw[gdash]
+    (stored.south) -- (runtime.north);
+
+  \begin{scope}[on background layer]
+    \node[
+      ggroup,
+      draw=orange!45,
+      fill=orange!2,
+      fit=(checks)(valid)(reject)
+    ] (validationGroup) {};
+
+    \node[
+      ggroup,
+      draw=violet!40,
+      fill=violet!2,
+      fit=(prepare)(deny)(allow)(partial)(stored)
+    ] (creationGroup) {};
+  \end{scope}
+
+  \node[
+    gnote,
+    fill=white,
+    text=orange!35!black,
+    anchor=south west,
+    xshift=1mm
+  ] at (validationGroup.north west)
+    {Validation before the first policy write};
+
+  \node[
+    gnote,
+    fill=white,
+    text=violet!35!black,
+    anchor=south west,
+    xshift=1mm
+  ] at (creationGroup.north west)
+    {Sequential rule construction and storage};
+
+\end{tikzpicture}%
+}}
+
+\caption{Folder-grant validation and rule creation}
+\label{fig:gov-foldergrant}
+\end{figure}
+
+\FloatBarrier
+\subsection{Audit Ledger}
+\label{sec:gov-ledger}
+
+The audit ledger is the chronological evidence record for governance activity.
+Agent records identify the attempted action, resource, and policy result.
+Administrative records identify the responsible account and its role at the
+time, so a later role change does not alter the recorded authority. Their
+shared order links policy changes to subsequent agent activity.
+
+Recording applies in both \texttt{enforce} and \texttt{monitor}. For ordinary
+policy results, the gate waits for the ledger append before returning. During
+the allowance or default-deny pass, it records each extracted resource. A
+denial ends evaluation earlier and records the resources matching denials.
+An operation involving several files can produce several entries.
+Table~\ref{tab:gov-ledger-decisions} distinguishes evaluated resources from
+calls for which no resource decision was available.
+
+\begin{table}[htbp]
+\centering
+\caption{Audit-ledger decision values}
+\label{tab:gov-ledger-decisions}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}
+  >{\raggedright\arraybackslash}p{2.5cm}
+  >{\raggedright\arraybackslash}p{10.4cm}
+@{}}
+\toprule
+\textbf{Decision} & \textbf{Meaning in the ledger} \\
+\midrule
+\texttt{allow} &
+An active allowance matched the evaluated resource. \\
+
+\texttt{deny} &
+A matching denial or another mandatory control refused the action. It also
+represents an uncovered resource when approval is disabled. \\
+
+\texttt{ask} &
+No allowance matched, and the configured approval mode created a request. This
+entry contains the policy result that initiated approval, not the later answer. \\
+
+\texttt{ungoverned} &
+The invocation reached active governance, but no governed resource was obtained
+from the tool and its parameters. It is also the decision on the
+ledger's own integrity records, which no policy evaluated. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A missing extractor is recorded as \texttt{no-extractor}. An extractor yielding
+no resource is recorded as \texttt{no-resource-extracted}. Both use
+\texttt{ungoverned}. Under \texttt{monitor}, the entry carries the decision that
+\texttt{enforce} would have produced, and the call proceeds. A registered
+agent's call blocked earlier by the host's loop detector is recorded as
+\texttt{deny} under \texttt{loop-detector}, on a best-effort basis. Failure to
+record that event does not undo the block. Failure to load the installation
+key, obtain the ledger lock, or append the entry blocks the tool call and can
+prevent creation of its decision record.
+
+\FloatBarrier
+\subsubsection{Entry Structure}
+\label{sec:gov-ledger-entry}
+
+Each organization stores one JSON object per line in
+\texttt{audit-ledger.jsonl} under its governance group directory.
+\texttt{appendLedgerEntry} in \texttt{src/governance/audit-ledger.ts} is the
+shared storage boundary for agent and administrative events.
+Table~\ref{tab:gov-ledger-required-fields} summarizes the entry fields described
+here. Optional fields are added when the event supplies their values.
+
+\begin{table}[htbp]
+\centering
+\caption{\textcolor{black}{Required and conditional fields in an audit-ledger entry}}
+\label{tab:gov-ledger-required-fields}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}p{0.22\linewidth}p{0.68\linewidth}@{}}
+\toprule
+Field & Meaning \\
+\midrule
+\texttt{seq}, \texttt{timestamp} &
+The consecutive organization-local sequence number and the ISO timestamp assigned during append. \\
+
+\texttt{agentId}, \texttt{sessionKey} &
+The agent and session associated with the event. An agent event with no known value stores \texttt{unknown}. An organization-wide administrative event uses \texttt{-}. \\
+
+\texttt{toolName} &
+The requested tool or a namespaced administrative action identifier. \\
+
+\texttt{resourceKind}, \texttt{resource} &
+The category and readable value of the affected command, path, network destination, account, agent, rule, or other administrative subject. \\
+
+\texttt{ruleId} &
+The rule that produced the decision or an identifier for the affected administrative subject. {\color{black}Reserved values identify results such as \texttt{default-deny}, \texttt{no-extractor}, \texttt{no-resource-extracted}, \texttt{agent-not-registered}, and \texttt{loop-detector}.} \\
+
+\texttt{decision} &
+One of \texttt{allow}, \texttt{deny}, \texttt{ask}, or \texttt{ungoverned}. The last value records an action that the policy engine could not classify or evaluate{\color{black}, or a record the ledger writes about its own integrity}. \\
+
+\texttt{prevHash}, \texttt{hash} &
+The preceding entry's digest and the HMAC-SHA256 digest of the current canonical payload. Sequence one uses 64 zeroes as its predecessor. \\
+
+\texttt{keyed} &
+Indicates that the entry's digest was produced using HMAC-SHA256 and the
+secret installation key. The key is required to recompute or forge the digest.
+Current appends set this field to \texttt{true}. \\
+\midrule
+\multicolumn{2}{@{}l}{\textcolor{black}{\textit{Conditional fields, present only when the event supplies them}}} \\
+\texttt{intent} &
+The model-authored narration captured for the turn that produced an agent tool call. It is absent when the runtime captured no narration and has no effect on the policy decision. \\
+
+\texttt{entryKind} &
+The value \texttt{admin} for an administrative event. Agent entries omit this field. \\
+
+\texttt{actor} &
+The account name or labeled system origin responsible for an administrative event. \\
+
+\texttt{actorRole} &
+The governance role held by an authenticated account when the event occurred. Labeled system origins have no role. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Before hashing or storage, the writer applies the host's credential redactor
+and then the free-form secret redactor to \texttt{resource} and
+\texttt{intent}. It limits the redacted resource to 4,096 characters, marking
+truncation with a suffix, and intent to 500 characters, marking truncation with
+an ellipsis. JSON serialization escapes embedded line breaks, keeping each
+entry on one physical line. Section~\ref{sec:gov-ledger-sanitization} explains
+redaction and role-specific views.
+
+A cross-process file lock covers reading the chain head, allocating the next
+sequence number, and appending the entry. The chain head is the newest
+sequence number and digest. A cached head is reused when the active file's size
+is unchanged; otherwise the writer rereads it. After rotation, an empty active
+file obtains its predecessor from the newest archive. This avoids repeated
+full-file scans during normal appends and serializes concurrent writers.
+
+Before adding an event, the writer compares the chain head with the
+organization's checkpoint, a separate record of the latest sequence number
+and digest. A missing checkpoint for an existing keyed ledger, a checkpoint
+ahead of the ledger, or a checkpoint naming a changed or missing entry causes
+an authenticated gap record to be appended first. This administrative record
+uses \texttt{governance.ledger.gap}, the origin \texttt{ledger-integrity}, and
+the decision \texttt{ungoverned}. It records the disagreement and becomes the
+requested event's predecessor. When the checkpoint is ahead, numbering
+continues above its sequence, preventing reuse of numbers belonging to lost
+entries. A checkpoint behind the head is accepted when its recorded entry is
+confirmed unchanged in the chain, including the ordinary interruption between
+an append and its checkpoint update.
+
+The requested entry receives the next sequence number and current timestamp.
+The writer calculates its HMAC, appends its JSON line, and updates the cached
+head before writing the checkpoint. This order prevents the checkpoint from
+naming an entry that has not reached the ledger. A failed checkpoint write
+leaves the appended entry recorded, with tail-deletion evidence anchored only
+through the last successful checkpoint. If a detected disagreement persists
+because checkpoint writing fails, the running Gateway records it once.
+
+After the checkpoint attempt, an active file of at least 8\,MiB is renamed to
+a numbered archive. The next suffix exceeds the highest surviving suffix, so
+removing an older archive does not cause an existing one to be overwritten.
+Sequence numbers and hash links continue into the new active file. Rotation
+failure leaves the recorded entry in the growing active file and is reported
+in the deployment report.
+
+On Windows, write-time file permissions allow the owner to read the ledger and
+perform the append and rename operations needed for rotation. They block
+truncation, overwriting, and owner changes to those permissions. Archives use
+the same protection. An elevated Gateway or its agents are not restricted, and
+deleting the file and writing a shortened copy is still possible. The gap
+record and dashboard witness described in
+Section~\ref{sec:gov-ledger-verification} detect the resulting history change.
+On Linux, append-only protection requires root's \texttt{chattr +a},
+which also prevents rotation until lifted. The deployment report states this
+platform difference. The installation key and checkpoint are stored outside
+the organization directory.
+
+Figure~\ref{fig:gov-ledger-append} shows the append sequence, including
+checkpoint comparison and rotation.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=9mm and 10mm,
+  eventbox/.style={
+    gbox,
+    draw=blue!65!black,
+    fill=blue!9,
+    text=blue!25!black,
+    line width=0.8pt
+  },
+  preparebox/.style={
+    gbox,
+    draw=orange!75!black,
+    fill=orange!12,
+    text=orange!30!black,
+    line width=0.8pt,
+    text width=46mm,
+    minimum height=16mm,
+    align=center
+  },
+  prepareframe/.style={
+    draw=orange!75!black,
+    fill=orange!4,
+    rounded corners=2pt,
+    line width=0.9pt,
+    inner sep=5mm
+  },
+  cryptobox/.style={
+    gbox,
+    draw=violet!70!black,
+    fill=violet!10,
+    text=violet!25!black,
+    line width=0.8pt
+  },
+  keybox/.style={
+    gstore,
+    draw=violet!65!black,
+    fill=violet!7,
+    text=violet!25!black,
+    line width=0.8pt
+  },
+  ledgerbox/.style={
+    gstore,
+    draw=teal!70!black,
+    fill=teal!10,
+    text=teal!25!black,
+    line width=0.8pt
+  },
+  checkpointbox/.style={
+    gstore,
+    draw=cyan!65!black,
+    fill=cyan!9,
+    text=cyan!25!black,
+    line width=0.8pt
+  },
+  decisionbox/.style={
+    gdec,
+    draw=orange!80!black,
+    fill=yellow!22,
+    text=orange!30!black,
+    line width=0.8pt
+  },
+  archivebox/.style={
+    gstore,
+    draw=blue!45!black,
+    fill=blue!5,
+    text=blue!20!black,
+    line width=0.8pt
+  },
+  continuebox/.style={
+    gbox,
+    draw=green!55!black,
+    fill=green!9,
+    text=green!25!black,
+    line width=0.8pt
+  }
+]
+
+  % Source event
+  \node[eventbox] (event) {
+    Agent or administrative event\\
+    \scriptsize action, decision, approval, or change
+  };
+
+  % Entry-preparation stages
+  \node[preparebox, right=12mm of event] (sanitize) {
+    \textbf{1. Sanitize and limit text}\\
+    \scriptsize remove recognized secrets\\
+    \scriptsize from resource and intent\\
+    \scriptsize limit resource to 4,096 characters\\
+    \scriptsize limit intent to 500 characters
+  };
+
+  \node[preparebox, below=5mm of sanitize] (head) {
+    \textbf{2. Find the current chain head}\\
+    \scriptsize read the newest sequence number $n$\\
+    \scriptsize read its stored hash $H_n$\\
+    \scriptsize use the cached head when\\
+    \scriptsize the active file is unchanged\\
+    \scriptsize an empty chain begins at $(0,\underbrace{\texttt{00\ldots00}}_{\text{64 zeros}})$
+  };
+
+  \node[preparebox, below=5mm of head] (compare) {
+    \textcolor{black}{\textbf{3. Compare with the checkpoint}}\\
+    \scriptsize \textcolor{black}{on disagreement, append a}\\
+    \scriptsize \textcolor{black}{gap line first and continue from it}
+  };
+
+  \node[preparebox, below=5mm of compare] (payload) {
+    \textbf{\textcolor{black}{4.} Build the canonical payload $P_{n+1}$}\\
+    \scriptsize assign sequence number $n+1$\\
+    \scriptsize and the current timestamp\\
+    \scriptsize set \texttt{prevHash} to $H_n$\\
+    \scriptsize arrange the authenticated\\
+    \scriptsize fields in their fixed order
+  };
+
+  % HMAC computation and ledger storage
+  \node[cryptobox, right=10mm of payload] (mac) {
+    $H_{n+1}=$\\
+    \scriptsize $\mathrm{HMAC\!\mbox{-}\!SHA256}(K,P_{n+1})$
+  };
+
+  \node[ledgerbox, right=10mm of mac] (ledger) {
+    Append one JSON line\\
+    \scriptsize \texttt{groups/<groupId>/audit-ledger.jsonl}
+  };
+
+  % Installation key moved to the upper-right
+  \node[keybox, above right=13mm and 10mm of mac] (key) {
+    Installation key $K$\\
+    \scriptsize 256-bit \texttt{ledger.key}, or environment secret
+  };
+
+  % Checkpoint and rotation stages
+  \node[checkpointbox, below=14mm of ledger] (checkpoint) {
+    Then update checkpoint\\
+    \scriptsize \texttt{groupId}: $(n+1,H_{n+1})$
+  };
+
+  \node[decisionbox, left=12mm of checkpoint] (size) {
+    Active file\\
+    at least 8 MiB?
+  };
+
+  \node[archivebox, left=12mm of size] (archive) {
+    If yes, next archive\\
+    \scriptsize \texttt{audit-ledger.jsonl.1}, \texttt{.2}, \ldots
+  };
+
+  \node[continuebox, left=12mm of archive] (continue) {
+    Next append uses $H_{n+1}$\\
+    \scriptsize sequence and chain continue after rotation
+  };
+
+  % Background frame around the preparation stages
+  \begin{scope}[on background layer]
+    \node[
+      prepareframe,
+      fit=(sanitize)(head)(compare)(payload),
+      label={
+        [text=orange!30!black, font=\bfseries]
+        above:Prepare the entry under the organization ledger lock
+      }
+    ] (preparegroup) {};
+  \end{scope}
+
+  % Main append flow
+  \draw[gflow, draw=blue!50!black]
+    (event) -- (sanitize);
+
+  \draw[gflow, draw=orange!65!black]
+    (sanitize) -- (head);
+
+  \draw[gflow, draw=orange!65!black]
+    (head) -- (compare);
+
+  \draw[gflow, draw=orange!65!black]
+    (compare) -- (payload);
+
+  \draw[gflow, draw=orange!65!black]
+    (payload) --
+    node[glab, above] {$P_{n+1}$}
+    (mac);
+
+  % Square connector from the installation key to the HMAC block
+  \draw[gflow, draw=violet!65!black]
+    (key.west) -|
+    node[
+      glab,
+      near start,
+      above,
+      text=violet!30!black
+    ] {secret key}
+    (mac.north);
+
+  \draw[gflow, draw=violet!55!black]
+    (mac) --
+    node[glab, above] {$H_{n+1}$}
+    (ledger);
+
+  \draw[gflow, draw=teal!60!black]
+    (ledger) -- (checkpoint);
+
+  \draw[gflow, draw=cyan!55!black]
+    (checkpoint) -- (size);
+
+  \draw[gflow, draw=green!55!black]
+    (size) --
+    node[glab, above, text=green!35!black] {yes}
+    (archive);
+
+  \draw[gflow, draw=blue!45!black]
+    (archive) -- (continue);
+
+  \draw[gflow, draw=gray!70]
+    (size.south) -- ++(0,-5mm) -|
+    node[
+      glab,
+      below,
+      pos=0.25,
+      text=gray!70!black
+    ] {no}
+    (continue.south);
+
+\end{tikzpicture}%
+}
+\caption[Appending an entry to the HMAC-protected audit chain]
+{\footnotesize The append operation sanitizes the event, reads the current
+chain head, and constructs a canonical payload under the organization ledger
+lock. \textcolor{black}{If the checkpoint disagrees with the chain head, a gap
+line is appended before the entry.} It then computes the payload's HMAC-SHA256 digest and appends one JSONL
+record. The checkpoint is updated after the append. When the active ledger
+reaches 8 MiB, it becomes a numbered archive, and the next active file
+continues the same sequence and hash chain.}
+\label{fig:gov-ledger-append}
+\end{figure}
+
+\FloatBarrier
+\subsubsection{Hash Chaining and Verification}
+\label{sec:gov-ledger-verification}
+
+The ledger uses a linear HMAC-SHA256 chain to authenticate its ordered event
+history. For entry $i$, the payload $P_i$ includes the preceding digest
+$H_{i-1}$, and the writer calculates
+\[
+H_i=\mathrm{HMAC\mbox{-}SHA256}(K,P_i),
+\]
+where $K$ is the installation key. The digest is stored in \texttt{hash} and
+copied into the next entry's \texttt{prevHash}. Only the digest is copied.
+The complete preceding entry is not duplicated. Changing an entry invalidates its HMAC. Replacing that digest also
+requires updating the following link and HMAC, which requires the installation
+key. Reordering, insertion, and interior deletion disturb the expected sequence
+or predecessor relationship. A linear chain suits verification of the complete
+local history; the separate inclusion proofs offered by a Merkle tree are
+unnecessary for this operation.
+
+\texttt{canonicalPayload} serializes the authenticated fields as a fixed-order
+JSON array. It includes the sequence, timestamp, agent and session identifiers,
+action, resource, rule, decision, and predecessor digest. Administrative
+attribution and model intent join the payload when present, with
+\texttt{role:} and \texttt{intent:} tags distinguishing those values.
+This representation produces the same digest input regardless of property
+order in the stored JSON object. Field presence is authenticated too, so adding
+or removing attribution changes the digest. The authenticated \texttt{keyed}
+marker prevents an entry from passing secret-free verification merely by
+having that marker removed. HMAC authenticates the record; it does not encrypt
+its contents.
+
+The installation key can be supplied as raw text of at least sixteen characters
+through \texttt{OPENCLAW\_GOVERNANCE\_LEDGER\_KEY}. Otherwise, the first append
+generates 32 random bytes and stores them as hexadecimal text in
+\texttt{ledger.key}, requesting mode \texttt{0600}. Exclusive creation lets
+one first writer establish the key; concurrent writers wait briefly and load
+that same value. Empty, malformed, or incorrectly sized key-file content stops
+the append. Verification reads the existing key and never generates a new one.
+
+Figure~\ref{fig:gov-ledger-chain} shows how each entry's digest becomes
+the predecessor value authenticated by the next entry.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=7mm and 14mm,
+  payload/.style={draw, rounded corners=2pt, align=center,
+    text width=39mm, minimum height=23mm, font=\small},
+  operation/.style={draw, rounded corners=2pt, align=center,
+    text width=35mm, minimum height=13mm, font=\small},
+  digest/.style={draw, align=center, text width=35mm,
+    minimum height=11mm, font=\small},
+  flow/.style={-{Stealth[length=2mm]}, semithick},
+  annotation/.style={font=\scriptsize, align=center}
+]
+\node[payload] (p1) {\textbf{Entry 1: payload $P_1$}\\
+  Event fields in fixed order\\[2pt]
+  \texttt{prevHash} $=H_0$\\
+  \scriptsize $H_0$: 64 zero characters};
+\node[payload, right=of p1] (p2) {\textbf{Entry 2: payload $P_2$}\\
+  Event fields in fixed order\\[2pt]
+  \texttt{prevHash} $=\boxed{H_1}$};
+\node[payload, right=of p2] (p3) {\textbf{Entry 3: payload $P_3$}\\
+  Event fields in fixed order\\[2pt]
+  \texttt{prevHash} $=\boxed{H_2}$};
+
+\node[operation, below=of p1] (m1) {HMAC-SHA256\\
+  secret key $K$ + payload $P_1$};
+\node[operation, below=of p2] (m2) {HMAC-SHA256\\
+  secret key $K$ + payload $P_2$};
+\node[operation, below=of p3] (m3) {HMAC-SHA256\\
+  secret key $K$ + payload $P_3$};
+
+\node[digest, below=of m1] (h1) {Store fingerprint $H_1$\\
+  as Entry 1's \texttt{hash}};
+\node[digest, below=of m2] (h2) {Store fingerprint $H_2$\\
+  as Entry 2's \texttt{hash}};
+\node[digest, below=of m3] (h3) {Store fingerprint $H_3$\\
+  as Entry 3's \texttt{hash}};
+
+\foreach \i in {1,2,3} {
+  \draw[flow] (p\i) -- (m\i);
+  \draw[flow] (m\i) -- (h\i);
+}
+\draw[flow] (h1.east) -- ++(5mm,0) |- (p2.west);
+\draw[flow] (h2.east) -- ++(5mm,0) |- (p3.west);
+
+\node[annotation, below=7mm of h2] (note) {
+  Each fingerprint is copied into the next payload before its HMAC is computed.\\
+  The same installation key $K$ authenticates all entries; it is not stored in them.
+};
+\end{tikzpicture}%
+}
+\caption{How audit-entry fingerprints form an HMAC chain}
+\label{fig:gov-ledger-chain}
+\end{figure}
+
+\texttt{verifyLedgerChain} checks numbered archives from oldest to newest,
+followed by the active file. Each nonblank line is parsed as JSON and checked
+for a numeric sequence and string digest. Verification then checks sequence
+order, predecessor links, keyed state, and recomputed HMACs. An uninterrupted
+chain starts at sequence one with a predecessor of 64 zero characters. A
+forward sequence jump is accepted only at an authenticated gap record. If all
+earlier entries were removed, that record can start later with the same zero
+predecessor. A keyed chain cannot return to unkeyed entries, and an installation
+with a key requires its newest entry to be keyed.
+
+Tail deletion requires evidence beyond the surviving links because a shortened
+prefix can still verify internally. The separate
+\texttt{ledger-checkpoint.json} records each organization's latest sequence,
+digest, and update time. A keyed, nonempty ledger fails verification when its
+checkpoint is missing, ahead of its head, or at the head's sequence with a
+different digest. The append path also checks membership of a lagging
+checkpoint, as described in Section~\ref{sec:gov-ledger-entry}; direct server
+and standalone chain verification do not perform that membership check.
+Entries after a lagging checkpoint still have HMAC protection, although
+deleting them back to the checkpoint leaves no contradiction in that
+checkpoint.
+
+Each signed-in dashboard supplies another source of evidence through a
+browser-witness receipt. The browser returns its stored receipt for the last
+displayed head and receives one for the current head. An HMAC under the
+installation key authenticates the organization and head, using a separate
+label from entry digests. If a valid receipt names an entry whose sequence and
+digest are no longer present, the server appends a
+\texttt{governance.ledger.witness-contradiction} record identifying the account
+whose browser supplied it. This can expose tail deletion even after a
+checkpoint was rewound. Receipts from another organization or key are ignored.
+A browser provides evidence only of heads it has seen, and possession of the
+installation key permits fabrication of these HMAC receipts and entries.
+
+Gap records and witness contradictions are integrity alerts. Administrators
+and Root see unacknowledged alerts at the top of the dashboard. Root
+acknowledges each with a written reason recorded in the chain. Alert and
+acknowledgment digests are validated before affecting the displayed list,
+preventing an unauthenticated entry from raising or clearing an alert.
+Acknowledgment clears the dashboard notice and leaves the alert in subsequent
+verification results. A policy-file change outside the governance store uses
+the same acknowledgment controls (Section~\ref{sec:gov-security}), although
+that event is not counted as a chain-integrity alert.
+
+Successful verification returns the checked-entry count, final sequence and
+digest, keyed status, and checkpoint sequence when available. It also returns
+chain-integrity alerts and any declared missing sequence ranges. A chain
+containing authenticated gaps is reported as intact since those alerts.
+Failure identifies the first affected
+sequence when available and gives a reason, with malformed JSON identified by
+line number. A key-loading error can occur before a structured chain result is
+formed. Figure~\ref{fig:gov-ledger-verify} summarizes these checks.
+
+Chapter~2 proposed immediate detection and a timestamp for alteration.
+The developed chain mechanism detects inconsistencies during a subsequent
+append, witness comparison, or verification. It identifies the failing entry,
+not the time of alteration. Ledger contents can be altered, and detection
+depends on a surviving checkpoint or browser receipt that contradicts the
+altered history. Tail deletion with checkpoint rewind can escape detection if
+no browser saw the removed entries, even without the installation key. A holder
+of that key can also forge records (Section~\ref{sec:gov-security}).
+
+The standalone \texttt{scripts/verify-ledger.mjs} reproduces the payload and
+digest checks using Node.js built-ins, independently of the production verifier
+and a running Gateway. It reads archives before the active file and prints
+integrity alerts with their declared missing entries. Exit status zero denotes
+intact checked chains, one a broken chain, and two an incomplete check, including
+a missing key or one unable to authenticate the first keyed entry. An incomplete
+check does not establish tampering.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=9mm and 10mm]
+
+  % Ledger input
+  \node[
+    gstore,
+    draw=teal!70!black,
+    fill=teal!10,
+    text=teal!25!black,
+    line width=0.8pt
+  ] (segments) {
+    Read one continuous chain\\
+    \scriptsize archives oldest first, then active ledger
+  };
+
+  % Structural checks
+  \node[
+    gdec,
+    right=of segments,
+    draw=orange!75!black,
+    fill=orange!14,
+    text=orange!30!black,
+    line width=0.8pt
+  ] (parse) {
+    Valid JSON with\\
+    sequence and hash?
+  };
+
+  \node[
+    gdec,
+    right=of parse,
+    draw=orange!75!black,
+    fill=orange!14,
+    text=orange!30!black,
+    line width=0.8pt
+  ] (seq) {
+    Sequence\\
+    consecutive\textcolor{black}{, or a}\\
+    \textcolor{black}{sealed gap line}?
+  };
+
+  \node[
+    gdec,
+    right=of seq,
+    draw=orange!75!black,
+    fill=orange!14,
+    text=orange!30!black,
+    line width=0.8pt
+  ] (link) {
+    \texttt{prevHash}\\
+    matches?
+  };
+
+  % Keyed-state check
+  \node[
+    gdec,
+    below=17mm of link,
+    draw=violet!70!black,
+    fill=violet!12,
+    text=violet!25!black,
+    line width=0.8pt
+  ] (mode) {
+    Keyed state\\
+    valid?
+  };
+
+  % Digest check
+  \node[
+    gdec,
+    left=of mode,
+    draw=purple!70!black,
+    fill=purple!11,
+    text=purple!25!black,
+    line width=0.8pt
+  ] (hash) {
+    Recomputed digest\\
+    matches stored hash?
+  };
+
+  % Checkpoint check
+  \node[
+    gdec,
+    left=of hash,
+    draw=cyan!65!black,
+    fill=cyan!12,
+    text=cyan!25!black,
+    line width=0.8pt
+  ] (cpcheck) {
+    Checkpoint\\
+    consistent?
+  };
+
+  % Successful result
+  \node[
+    gbox,
+    left=of cpcheck,
+    draw=green!60!black,
+    fill=green!11,
+    text=green!25!black,
+    line width=0.9pt
+  ] (ok) {
+    \textbf{INTACT}\\
+    \scriptsize count, head, checkpoint, keyed status\textcolor{black}{,}\\
+    \scriptsize \textcolor{black}{and integrity alerts}
+  };
+
+  % Existing installation key
+  \node[
+    gstore,
+    right=11mm of mode,
+    draw=violet!65!black,
+    fill=violet!8,
+    text=violet!25!black,
+    line width=0.8pt
+  ] (key) {
+    Existing installation key $K$\\
+    \scriptsize read without creating a new key
+  };
+
+  % Independent checkpoint
+  \node[
+    gstore,
+    below=12mm of cpcheck,
+    draw=cyan!65!black,
+    fill=cyan!9,
+    text=cyan!25!black,
+    line width=0.8pt
+  ] (checkpoint) {
+    \textcolor{black}{Local} checkpoint\\
+    \scriptsize organization head $(n,H_n)$
+  };
+
+  % Failed result
+  \node[
+    gbox,
+    below=25mm of hash,
+    minimum width=50mm,
+    draw=red!70!black,
+    fill=red!10,
+    text=red!30!black,
+    line width=0.9pt
+  ] (bad) {
+    \textbf{BROKEN}\\
+    \scriptsize first failing location and a specific reason
+  };
+
+  % Visible failure-merge box
+  \node[
+    gbox,
+    above=3mm of bad,
+    draw=red!60!black,
+    fill=red!5,
+    text=red!35!black,
+    line width=0.7pt,
+    minimum height=7mm
+  ] (failed) {
+    \scriptsize any verification check returns \texttt{no}
+  };
+
+  % Successful verification route
+  \draw[gflow, draw=teal!60!black]
+    (segments) -- (parse);
+
+  \draw[gflow, draw=orange!65!black]
+    (parse) --
+    node[glab, above, text=green!35!black] {yes}
+    (seq);
+
+  \draw[gflow, draw=orange!65!black]
+    (seq) --
+    node[glab, above, text=green!35!black] {yes}
+    (link);
+
+  \draw[gflow, draw=orange!65!black]
+    (link) --
+    node[glab, right, text=green!35!black] {yes}
+    (mode);
+
+  \draw[gflow, draw=violet!60!black]
+    (mode) --
+    node[glab, above, text=green!35!black] {yes}
+    (hash);
+
+  \draw[gflow, draw=purple!60!black]
+    (hash) --
+    node[glab, above, text=green!35!black] {yes}
+    (cpcheck);
+
+  \draw[gflow, draw=cyan!55!black]
+    (cpcheck) --
+    node[glab, above, text=green!35!black] {yes}
+    (ok);
+
+  % Supporting inputs
+  \draw[gflow, draw=violet!60!black]
+    (key) -- (mode);
+
+  \draw[gflow, draw=cyan!55!black]
+    (checkpoint) -- (cpcheck);
+
+  % Failure route
+  \draw[
+    gdash,
+    draw=red!70!black,
+    line width=0.8pt
+  ]
+    (failed) -- (bad);
+
+  % Failure examples
+  \node[
+    gnote,
+    below=2mm of bad,
+    align=center,
+    text=red!45!black
+  ] {
+    Malformed entry, \textcolor{black}{undeclared} sequence gap, broken link, changed payload, wrong keyed
+    state,\\
+    digest mismatch, or inconsistent checkpoint
+  };
+
+\end{tikzpicture}%
+}
+\caption{Verification of the complete audit chain}
+\label{fig:gov-ledger-verify}
+\end{figure}
+\FloatBarrier

@@ -20,8 +20,13 @@ redacted and "Always allow" files no rule request for an action carrying a secre
 requests was narrowed the same day (finding 455, `CH4-LIMITATIONS.md` L57). **Added 2026-11-10:** T97,
 Root sees the installation ledger's events and verifies that chain (C158, Chapter 3, required,
 anchored on Kinan's paste of that day; independent of the items above), with Chapter 4 evidence
-C159 and limitation L58. §1 (front matter) is unchanged. §7 onward (Chapters 4 and 5, the
+C159 and limitation L58. **Added 2026-11-12:** T89, signing periods on top of the chain and the remembered signing key (C161, Chapter 3, required, anchored on the 2026-11-09 export; independent of the items above), with Chapter 4 evidence C162 and limitations L59–L62. §1 (front matter) is unchanged. §7 onward (Chapters 4 and 5, the
 repository documents, open questions, counts) was not part of this pass and is kept as it was.
+**2026-11-14:** every still-owed Chapter 3 item was re-verified against the code and written
+out, anchored on the Chapter 3 text Kinan pasted that day, as one change table in
+`mg/CH3-REVIEW-2026-11-14.md` (the passage as it reads → the exact LaTeX, in chapter order);
+apply from there. It also narrows C161 item 5's neighbouring tail-deletion sentence (noted
+there) and lists what was checked and found correct.
 When an item is done, delete it and leave its number unused; when something new is owed, add it
 here and nowhere else.
 
@@ -58,6 +63,8 @@ is correct without it; the **material** items are evidence and sentences for Cha
 | C154 | required | 3.5.2.1 Rule Model (§3.9), and 3.5.3 Audit Ledger, 3.5.10 agent deletion | Expired rules stay until removed; every rule removal says whether the rule had expired; agent deletion records each rule it takes (T95, T96, built 2026-11-09) |
 | C157 | required | 3.5.2 Policy Engine, 3.5.3.4 Data Sanitization, approvals (§3.11) | The address tidied as the tool tidies it (finding 452); a held question stored redacted, and no rule request for an action carrying a secret (finding 454); QA of 2026-11-09, apply after C150 |
 | C158 | required | 3.5.2.2 Evaluation Order, 3.5.3.2–3.5.3.4, roles table (§3.12) | Root sees the installation ledger's events, marked, and verifies that chain (T97, built 2026-11-10) |
+| C161 | required | 3.4 Log Integrity, 3.5.3.2, 3.5.3.3, storage, 3.5.12, roles table (§3.13) | Signing periods on top of the chain, and the remembered signing key (T89, built 2026-11-12) |
+| C163 | required | 3.5.6 Session Control: Kill Switch, Table 3.x session controls, Figure kill switch (§3.14) | The lock ledger entry says where the time to a confirmed stop went; a dashboard prompt's confirmed stop includes closing its stopped turn (`3a1d108296e`, 2026-11-27) |
 | C112 | waits (T74) | 3.5.5 to 3.6, older items (§3.10) | 3.5.12 System Security's audit-ledger row once an off-host witness exists |
 | C118 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 evidence for T70 |
 | C119 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 examples of finding classes |
@@ -94,6 +101,7 @@ is correct without it; the **material** items are evidence and sentences for Cha
 | C155 | Ch 4/5 material | Chapter 4 (T95, T96) (§7) | Chapter 4 evidence for T95 and T96: what the code did, tests on the real store and ledger, mutations, the live run and the dialog found there |
 | C156 | Ch 4/5 material | Chapter 4 (QA of 2026-11-09) (§7) | Chapter 4 evidence for findings 452 to 455: probes, real-server and real-Chrome proof, the fixes, the live run, mutations, and the interception measured not to hold (455) |
 | C159 | Ch 4/5 material | Chapter 4 (T97) (§7) | Chapter 4 evidence for T97: what the code did, the design choice, tests, 12/12 mutations, the live run and the defect found there |
+| C162 | Ch 4/5 material | Chapter 4 (T89) (§7) | Chapter 4 evidence for T89: the comparison that preceded the design, tests pinned across three implementations, 27/27 mutations, the live run |
 | C148 | Ch 4/5 material | Chapter 4 (T73, T76, T78) (§11.12) | A Chapter 4 point worth one sentence: the first attempt to make the purge fail live (a read-only policy file) did not fa |
 
 ## 1. Compile and front matter
@@ -507,6 +515,175 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
   says). No limitation sentence for Chapter 3 (2026-10-24 rule): the installation chain's own
   alerts not reaching the banner is L58 in `CH4-LIMITATIONS.md`. Evidence for Chapter 4 is C159
   (§7).
+
+### 3.13 T89: signing periods on top of the chain, and the remembered signing key (3.4 Log Integrity, 3.5.3.2, 3.5.3.3, storage, 3.5.12, roles table)
+
+- **C161.** **NOW (T89, built 2026-11-12; design `mg/T89-LEDGER-SIGNING-DESIGN.md`, D1–D17;
+  record `mg/WORK-LOG-2026-11-12.md` §1). Anchored on Kinan's Chapter 3 export of 2026-11-09
+  (`Desktop\Chapter 3.txt`; line numbers are that file's). Independent of C150 to C158.**
+  What was true before: one installation key sealed every entry for ever, so one copy of it
+  allowed any history to be rewritten and resealed at any later time, and the chapter says so
+  ("A holder of that key can also forge records"). What is true now: the HMAC chain is unchanged,
+  and on top of it the installation signs, at the end of each signing period (a day by default),
+  how far every ledger had got, hands over to the next period's key and destroys the old
+  private key. A history rewritten after a period ended no longer matches what that period
+  signed, whoever holds the installation key. Every dashboard browser and the standalone
+  verifier remember the newest signing key they have seen and require the signing history to
+  continue from it. Verified against the code: `rollLocked`, `settle` and
+  `rollLedgerSigningIfDue` (`src/governance/ledger-signing.ts`), `verifyLedgerSigning`
+  (`ledger-signing-verify.ts`), `witnessLedgerSigning` (`ledger-signing-witness.ts`), the
+  `integrity/witness`, `integrity/signing-accept` and `ledger/verify` routes,
+  `checkSigningLineage` (`ui/src/pages/governance/signing-anchor.ts`), and
+  `scripts/verify-ledger.mjs`.
+  1. **3.4 Log Integrity (required)**, the alternatives paragraph (lines 362–367). After "A
+     checkpoint stores the latest sequence number and hash so removal of a covered tail can be
+     detected." add: "A single key that never changes authenticates a rewritten history as
+     readily as the original, for anyone who has copied it. Three responses were considered.
+     Replacing the installation key periodically would require either keeping every earlier
+     key, which a thief would copy with the current one, or discarding them, after which the
+     server could no longer verify its own history. Signing every entry would change the ledger
+     format and require a migration. The selected design keeps the HMAC chain and adds one
+     digital signature per ledger per signing period: because each entry's digest covers the
+     preceding digest, a signature over the chain head covers the whole history before it. Each
+     period has its own Ed25519 key pair, the private key is destroyed when the period ends,
+     and the public keys are never secret, so the signatures can be checked without the
+     installation key."
+  2. **3.4 Log Integrity (required)**, the last paragraph (lines 382–385): "The evaluated
+     deployment stores the ledger and checkpoint on one host. The installation key is stored
+     there too. An attacker able to replace all three can conceal a rewritten or deleted
+     history. Verification has no off-host evidence in this deployment." Replace the last two
+     sentences with: "The signing keys and their public history are stored there as well. An
+     attacker able to replace all of these can produce a history that is consistent with
+     itself. Evidence against that history is held outside the host only by a party that saw
+     the installation earlier: each dashboard browser and the standalone verifier remember the
+     most recent signing key they were shown, and reject a signing history that does not
+     continue from it (Section~\ref{sec:gov-hash-chain})." (Use the label of 3.5.3.2.) The
+     Linux and Windows sentences before it are unchanged.
+  3. **3.5.3.2 Hash Chaining and Verification (required)**, a new passage after the
+     browser-witness paragraph that ends "A holder of the ledger key can produce valid receipts
+     and entries." (line 2740). Suggested text, three paragraphs:
+     "The installation key does not change, so a copy of it remains sufficient to recompute any
+     later digest. Signing periods limit what such a copy can conceal. A signing period lasts
+     one day by default and has its own Ed25519 key pair. When a period ends, the server signs a
+     closing statement for every ledger, naming the organization, the period, and the sequence
+     number and hash of the chain head at that moment. It then signs the next period's public
+     key with the ending period's private key, appends that handover to a public signing
+     history, and destroys the ending period's private key. The first dashboard sign-in starts
+     the first period. A period that has run its length is closed before the next ledger entry
+     is appended, so closing does not depend on an open dashboard, and a server that was
+     stopped closes the overdue period at its first append. Closing statements and the signing
+     history are plain files. The ledger format and the HMAC chain are unchanged, and existing
+     ledgers require no migration.
+
+     Verification compares each closing statement with the ledger using public keys only. Each
+     handover must be signed by the preceding period's key, each statement by its own period's
+     key, and the ledger must still hold the named entry with the named hash. A history
+     rewritten after a period ended fails this comparison even when every digest was recomputed
+     with the installation key, because no key remains that could sign a replacement statement.
+     A missing statement, a statement for a period closed twice, and a period whose key is not
+     handed over by its predecessor's are reported. The dashboard shows this result beside the
+     chain result, with the number of closed periods checked and the last sequence number a
+     closed period signed. Entries after that number belong to the running period and are
+     protected by the installation key alone until it ends.
+
+     A signing history rebuilt from nothing is consistent with itself, so the comparison alone
+     cannot expose it. Each browser therefore keeps the public key of the running period when
+     it first loads a signed-in dashboard. On every later sign-in the server returns the
+     handovers from that period to the running one, and the browser verifies each signature
+     itself and checks that the head it receives is signed by the last key. If the history does
+     not continue from the remembered key, the browser keeps that key and shows a notice to
+     every tier on each sign-in. The notice is cleared only when the account confirms that the
+     change is expected, and that confirmation is written to the ledger under the account's
+     name before the browser replaces the key. The browser also returns the remembered key with
+     a receipt the server issued for it. When the receipt is valid and the signing history names
+     a different key for that period, the server appends a witness-contradiction record. A
+     receipt it cannot validate produces no record."
+  4. **3.5.3.2 (required)**, the integrity-alert paragraph (line 2742 on). After "A policy file
+     changed outside the governance store produces an alert of the same kind, shown and
+     acknowledged in the same way (Section~\ref{sec:gov-security})." add: "So does a signing
+     period that starts without a handover because the preceding private key is missing,
+     damaged, or not the key the signing history names. This is the state left by a restore
+     from a backup that omits the private key, and by a lost key file. The server continues
+     with a new key, records a \texttt{governance.ledger.signing-key-replaced} alert in every
+     organization's chain, and Root acknowledges it with the reason. Verification states such a
+     period beside its result instead of failing." The following sentence ("The chain itself is
+     intact in that case, so verification does not count it among the chain's alerts.") then
+     covers both: change "in that case" to "in both cases".
+  5. **3.5.3.2 (required)**, the Chapter 2 comparison paragraph (lines 2756–2765). Replace "A
+     holder of that key can also forge records (Section~\ref{sec:gov-security})." with: "A
+     holder of that key can forge records of the running signing period. Records that a closed
+     period signed cannot be replaced without detection by a verifier that holds the signing
+     history, or by a browser or standalone verifier that remembers an earlier signing key
+     (Section~\ref{sec:gov-security})." **Added 2026-11-14 (round over Kinan's paste of that
+     day):** the sentence before it, "Tail deletion with checkpoint rewind can escape detection
+     if no browser saw the removed entries, even without the installation key.", is now too
+     broad for the same reason — a closing statement names the head's sequence and hash, so
+     deleting back below a signed head fails the public-key comparison. Narrow it to: "Tail
+     deletion with checkpoint rewind can escape detection when no browser saw the removed
+     entries and no closed signing period had signed past them."
+  6. **3.5.3.2 (required)**, the `scripts/verify-ledger.mjs` paragraphs (lines 2767–2774). After
+     "…prints each integrity alert with the entries it declares missing." add: "It also checks
+     the signing history and every closing statement with public keys, using its own
+     implementation of that comparison. On its first run against a governance directory it
+     records the running period's public key and each ledger's head in a file of its own,
+     outside that directory. On later runs the signing history must continue from the recorded
+     key and each ledger must still hold the recorded head; otherwise the program reports the
+     difference and exits with status one. Because this program is not served by the Gateway,
+     running it on another machine against a copy of the governance directory gives a result
+     that does not depend on the code or the files of the host being checked. The option
+     \texttt{-{}-accept-signing-history} replaces the recorded key after a restore or
+     reinstallation."
+     In 3.3/3.4's "One standalone utility was kept" paragraph (lines 418–421): "It cannot
+     create accounts, change policy, control agents, or open a management session." stays true;
+     add "It writes nothing to the governance directory."
+  7. **3.5.3.3 Administrative Logging (required)**, the table of administrative actions: add
+     `governance.ledger.signing-key-replaced` (written by the ledger itself, actor
+     `ledger-integrity`, an integrity alert) and `governance.ledger.signing-anchor-accept`
+     (written for the account that confirmed a changed signing history in its browser; every
+     tier can cause it, from its own browser only).
+  8. **Storage paragraph (required)** (line 465): "Installation-wide records include accounts,
+     sessions, the agent registry, the ledger key, and checkpoint …" add "and the ledger signing
+     keys with their public history (\texttt{ledger-signing/})". The organization-scoped list
+     gains "the closing statements of its ledger
+     (\texttt{audit-ledger.jsonl.signed-heads})". The storage figure (line 553) may add
+     `ledger-signing/` beside `ledger-checkpoint.json`; optional.
+  9. **3.5.12 System Security (required)**, the audit-ledger row and the sentence the two
+     references above point to: where it says a holder of the installation key can forge the
+     ledger, state the narrowed form of item 5, and add the operator notes: backups should omit
+     \texttt{ledger-signing/current.json}, the only secret this mechanism adds, and a restore
+     without it produces one alert for Root to acknowledge.
+  10. **Roles table (required)**: every signed-in tier takes part in the witness exchange,
+      including the signing key (unchanged tier: Viewer), may confirm a changed signing history
+      for its own browser (recorded), and receives the signed-history result on Verify. Alerts
+      and acknowledgement are unchanged (Administrator sees, Root acknowledges).
+  11. **Verification figure (optional)** (lines 2546–2690): a box "closing statements, public
+      keys" feeding a second check beside the checkpoint check.
+
+  No limitation sentence for Chapter 3 beyond the two narrowed ones above (2026-10-24 rule):
+  the running period, key destruction, the browser check being served by the server, and what
+  trust on first use cannot see are L59 to L62 in `CH4-LIMITATIONS.md`. Evidence for Chapter 4
+  is C162 (§7).
+
+### 3.14 The lock entry says where the stop time went (3.5.6 Session Control)
+
+- **C163.** **NOW (built 2026-11-27, `3a1d108296e`; T47 3.2.2f–h; added 2026-11-30 from the
+  review of Kinan's full Chapter 3 paste of that day).** What was true before: the
+  `governance.agent.lock` entry gave the dispatch time and the time to a confirmed stop and
+  nothing between them. What is true now: it appends `(policy lock Xms before the signal, run
+  returned Yms after the signal, Zms closing the stopped turn after that)`. The first part is
+  written whenever termination is available; the other two only when the stop was confirmed and
+  every stopped run was a dashboard prompt (`breakdownClause` in `kill-switch.ts`,
+  `promptRunsEndedMs` in `agent-terminator.ts`). Z is the remainder, so it also holds the last
+  confirmation poll (at most 10 ms). The breakdown is in the ledger entry only; the dashboard
+  notice is unchanged. A dashboard run settles only after `closeStoppedGovernanceTurn`
+  (`governance-agent-runner.ts`, its `finally`), and the probe waits for settlement
+  (`promptRunsStillExecuting`), so a dashboard prompt's confirmed-stop time includes closing its
+  stopped turn. The exact before/after LaTeX was given to Kinan in chat on 2026-11-30: the
+  session-controls table's Ledger row, the Kill Switch paragraph that begins "Dispatch time
+  measures the termination request.", and `fig:gov-killswitch` (step 3 box and result box);
+  optional, one sentence in 3.5.5 Prompt Execution Path. Chapter 4 should quote the breakdown
+  figures (T47 3.2.2h: 1,477 ms = lock 28 + signal 14 + run returned 1,389 + closing 46).
+
 
 ## 7. Chapters 4 and 5
 
@@ -1041,6 +1218,33 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
      kept all 18 organisation entries and, after Verify, showed the organisation intact
      (checkpoint agrees) beside "Installation ledger integrity … could not be read (EISDIR)";
      restored, both chains verified on the dashboard and with `scripts/verify-ledger.mjs`.
+
+- **C162.** **Chapter 4 evidence for T89 (2026-11-12).** Record: `mg/WORK-LOG-2026-11-12.md` §1;
+  design `mg/T89-LEDGER-SIGNING-DESIGN.md` D1–D17 (§2 holds the option comparison with the
+  sources to re-check before quoting). Worth a sentence each:
+  1. **The comparison came first**: TPM, trusted execution, a privilege-separated signing
+     service and self-hosted OpenBao all leave someone who can *use* the key, so
+     non-extractable is not non-forgeable; what was buildable on one VPS with no third party
+     was bounding a theft in time (forward security), and the extraction question stays open
+     in T89.
+  2. **One check, three implementations, pinned against each other**: the production verifier
+     (`ledger-signing-verify.ts`), the offline checker (plain Node, its own code), and the
+     browser (`@noble/ed25519` against fixtures signed by `node:crypto`); the script tests
+     assert the two servers print the same sentences on the same tampered directories.
+  3. **The attack the chain cannot see, demonstrated in tests and live**: cut the ledger with
+     the HMAC key, rewind the checkpoint, write a new history on — `verifyLedgerChain` says
+     intact, the signed history says which period's statement no longer matches.
+  4. **Mutation sweep 27/27**, after a first run of 23/27; the four survivors (a hole between
+     closing statements, a swapped key file of the same period, the script's remembered key
+     against a same-length rebuilt lineage, the notice on the server's proven contradiction
+     alone) each got the test that kills it.
+  5. **Defects found by running, not reading**: `publicKeyHex` threw on a public KeyObject;
+     the browser check's no-verifier fallback accidentally verified; a fake handover failed
+     under jsdom's real SHA-512, forcing the fixtures to sign genuinely.
+  6. **The live runs** on the isolated Gateway: the attack and the rebuilt history (work log
+     §2), and the second round across every tier — Root's acknowledgements, a Viewer's browser
+     advancing its memory through eight verified handovers, the lost-key break found first by
+     the Viewer's browser, the recorded acceptances and Root's acknowledgement (§4.2).
 
 
 **Nothing owed (2026-10-12, evening).** T86 D5 and D2 were applied to the specification documents

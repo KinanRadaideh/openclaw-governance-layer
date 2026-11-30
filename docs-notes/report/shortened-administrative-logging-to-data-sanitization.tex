@@ -1,0 +1,545 @@
+\subsubsection{Administrative Logging}
+\label{sec:gov-administrative-logging}
+
+Administrative changes and agent activity enter the same organization ledger. Their positions in one chain show which policy existed when an action was evaluated and whether an operator had changed it shortly beforehand. Figure~\ref{fig:gov-administrative-logging-system} shows this shared write path and its audit visibility.
+
+The common writer, \texttt{recordAdminAction}, receives attribution from the operation changing state. Named accounts and their roles are distinguished from reserved origins such as \texttt{bootstrap}, \texttt{unauthenticated}, \texttt{host-prompt}, and \texttt{ledger-integrity}. These labels cannot be registered or supplied as named accounts, preventing system activity from appearing as an authenticated operator's action. The role is recorded at action time, so later account changes do not alter the authority recorded for an earlier event.
+
+Administrative entries use the agent-entry structure, marked as administrative activity. Each records the actor and available role, action, target, affected subject, agent scope, and outcome. Accepted operations record \texttt{allow}; rejected requests or held actions record \texttt{deny}. The HMAC covers the attribution, action, target, and decision, so changing or removing these fields causes verification to fail. Action names come from a closed vocabulary, summarized in Table~\ref{tab:gov-admin-audit-actions}.
+
+\begin{table}[htbp]
+\centering
+\caption{Administrative activity recorded in the audit ledger}
+\label{tab:gov-admin-audit-actions}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}p{0.25\linewidth}p{0.65\linewidth}@{}}
+\toprule
+Category & Recorded activity \\
+\midrule
+Policy management &
+Adding and removing rules; changing posture, approval behavior, and escalation timeouts; changing agent- and user-specific policy settings; switching eligible core rules; and clearing an agent's policy state. \\
+
+Agent registry and control &
+Registering, unregistering, renaming, locking, or releasing an agent; changing its owner; and granting or withdrawing its permission to use the secondary runtime. \\
+
+Agent lifecycle &
+Requesting host provisioning or deprovisioning and recording the registry changes that follow a successful host operation. \\
+
+Prompts and approvals &
+Submitting a governed prompt, recording its result or cancellation, naming the account that answered an approval, {\color{black}submitting and resolving rule requests, including the reviewer's note when supplied, and resolving} pending human decisions. \\
+
+Accounts and authentication &
+Creating or deleting accounts{\color{black}, and finishing an account deletion that left work incomplete}; changing roles, passwords, assignments, management relationships, or User policy-authoring permission; and recording login, logout, failed-login, lockout, and suppressed-failure events. \\
+
+\leavevmode{\color{black}Integrity alerts} &
+\leavevmode{\color{black}Ledger gap lines and witness contradictions. Changes to a policy file outside the governance store. Root's acknowledgment of each alert.} \\
+
+Installation and organization operations &
+Requesting and completing an installation-wide secondary-runtime change, and recording an organization-deletion request and its outcome. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+An agent-specific entry carries the agent's normalized identifier and is visible to Users and Viewers assigned to that agent. Organization- and installation-wide entries use \texttt{-}. Administrators and Root receive the complete organization view. Users and Viewers also receive six kinds of shared installation-policy entry, covering posture, unlisted-action handling, approval timeout, core-rule switches, and the addition or removal of rules binding every agent. These settings are already visible on the Policy page, and Viewer masking also applies to their ledger entries. Other installation-wide activity, including account changes and sign-ins, is restricted to Administrators and Root. New entry kinds receive that restricted visibility unless added to the shared-policy list.
+
+Rule additions and removals record effect, resource kind, regular-expression pattern, scope, expiry, and description, plus access direction for path rules. The resource ends with \texttt{description:} and the stored description, subject to ordinary redaction and length limits. A removal entry documents the deleted rule's coverage and purpose. Account changes also record operational consequences, including released agent identifiers after a role change and the new managing Administrator after reassignment.
+
+Separate request and outcome entries distinguish attempts from completed operations. Provisioning is recorded before host creation, making a failed attempt attributable even if registration never occurs. Installation-wide secondary-runtime changes are recorded before configuration changes, and organization deletion before its first destructive step. The deletion outcome enters both the organization's continuing ledger and the installation ledger. Distinct action names and the shared chain let an auditor follow a policy change, the affected agent activity, and a later reversal in one ordered history.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        node distance=8mm,
+        adminActor/.style={
+            gbox,
+            font=\small,
+            draw=blue!65!black,
+            fill=blue!8,
+            text=blue!30!black,
+            text width=50mm,
+            minimum height=14mm
+        },
+        adminOrigin/.style={
+            gbox,
+            font=\small,
+            draw=gray!70!black,
+            fill=gray!10,
+            text width=50mm,
+            minimum height=14mm
+        },
+        adminOperation/.style={
+            gbox,
+            font=\small,
+            draw=orange!75!black,
+            fill=orange!10,
+            text=orange!35!black,
+            text width=88mm,
+            minimum height=19mm
+        },
+        adminWriter/.style={
+            gbox,
+            font=\small,
+            draw=purple!70!black,
+            fill=purple!9,
+            text=purple!30!black,
+            text width=98mm,
+            minimum height=21mm
+        },
+        adminEntry/.style={
+            gbox,
+            font=\small,
+            draw=teal!65!black,
+            fill=teal!9,
+            text=teal!30!black,
+            text width=98mm,
+            minimum height=22mm
+        },
+        adminAgent/.style={
+            gbox,
+            font=\small,
+            draw=blue!65!black,
+            fill=blue!7,
+            text=blue!30!black,
+            text width=45mm,
+            minimum height=18mm
+        },
+        adminLedger/.style={
+            gstore,
+            font=\small,
+            draw=green!55!black,
+            fill=green!9,
+            text=green!25!black,
+            text width=67mm,
+            minimum height=21mm
+        },
+        adminProjection/.style={
+            gbox,
+            font=\small,
+            draw=blue!65!black,
+            fill=blue!6,
+            text=blue!30!black,
+            text width=84mm,
+            minimum height=21mm
+        },
+        adminReader/.style={
+            gbox,
+            font=\small,
+            draw=gray!70!black,
+            fill=gray!8,
+            text width=57mm,
+            minimum height=16mm
+        }
+    ]
+
+    % Sources of attribution
+    \node[adminActor] (account)
+        {\textbf{Authenticated account}\\
+         Account name and role};
+
+    \node[adminOrigin, right=18mm of account] (origin)
+        {\textbf{Labelled origin}\\
+         \texttt{bootstrap}, \texttt{unauthenticated},\\
+         \textcolor{black}{\texttt{host-prompt}, or \texttt{ledger-integrity}}};
+
+    \coordinate (sourceMid) at
+        ($(account.south)!0.5!(origin.south)$);
+
+    % Administrative operation
+    \node[adminOperation, below=9mm of sourceMid] (operation)
+        {\textbf{Managed administrative operation}\\
+         Policy, agent, account, approval, authentication, or
+         installation change\\
+         Request and outcome entries are written separately when both
+         stages matter};
+
+    % Input points on the top edge of the operation
+    \coordinate (operationAccountInput) at
+        ($(operation.north west)!0.30!(operation.north east)$);
+    \coordinate (operationOriginInput) at
+        ($(operation.north west)!0.70!(operation.north east)$);
+
+    % Common administrative writer
+    \node[adminWriter, below=of operation] (writer)
+        {\textbf{\texttt{recordAdminAction}}\\
+         Separates named accounts from labelled origins and records the
+         account role at action time\\
+         Uses the closed \texttt{ADMIN\_ACTIONS} vocabulary};
+
+    % Entry construction
+    \node[adminEntry, below=of writer] (entry)
+        {\textbf{Administrative \texttt{LedgerEntry}}\\
+         Actor, role, action, target, subject, agent scope, and
+         allow/deny outcome\\
+         \texttt{entryKind = admin};
+         \texttt{resourceKind = administration}};
+
+    % Shared organization ledger
+    \node[adminLedger, below=10mm of entry] (ledger)
+        {\textbf{Organization audit ledger}\\
+         \texttt{appendLedgerEntry} adds administrative records and
+         agent decisions\\
+         to one ordered HMAC chain};
+
+    \node[adminAgent, left=13mm of ledger] (agentEvents)
+        {\textbf{Governed agent activity}\\
+         Tool action, resource, rule,\\
+         decision, and model intent};
+
+    % Read projection
+    \node[adminProjection, below=9mm of ledger] (projection)
+        {\textbf{Ledger projection}\\
+         Filters by the recorded agent identifier\\
+         \texttt{agentId = -} marks organization-wide activity\\
+         Applies role-based field masking};
+
+    \node[adminReader, below=9mm of projection, xshift=-34mm] (scopedReaders)
+        {\textbf{User or Viewer}\\
+         Entries for assigned agents\\
+         \textcolor{black}{and installation policy changes}};
+
+    \node[adminReader, below=9mm of projection, xshift=34mm] (fullReaders)
+        {\textbf{Administrator or Root}\\
+         Complete organization scope};
+
+    % Attribution enters through the top of the operation
+    \draw[gflow, draw=blue!65!black]
+        (account.south) -- ++(0,-4mm) -| (operationAccountInput);
+    \draw[gflow, draw=gray!70!black]
+        (origin.south) -- ++(0,-4mm) -| (operationOriginInput);
+
+    % Administrative write path
+    \draw[gflow, draw=orange!75!black]
+        (operation) -- (writer);
+    \draw[gflow, draw=purple!70!black]
+        (writer) -- (entry);
+    \draw[gflow, draw=teal!65!black]
+        (entry) -- (ledger);
+
+    % Agent records enter the same chain
+    \draw[gflow, draw=blue!65!black]
+        (agentEvents) -- (ledger);
+
+    % Read path
+    \draw[gflow, draw=green!55!black]
+        (ledger) -- (projection);
+    \draw[gflow, draw=gray!70!black]
+        (projection.south) -- ++(0,-4mm) -| (scopedReaders.north);
+    \draw[gflow, draw=gray!70!black]
+        (projection.south) -- ++(0,-4mm) -| (fullReaders.north);
+
+    \end{tikzpicture}
+
+    \caption{Administrative logging and audit visibility}
+    \label{fig:gov-administrative-logging-system}
+\end{figure}
+
+\FloatBarrier
+
+\subsubsection{Data Sanitization}
+\label{sec:gov-ledger-sanitization}
+
+The ledger limits disclosure through write-time text redaction, separate attachment storage, and role-specific audit views. Chapter~2 proposed regular-expression and entropy-based preprocessing. The developed design applies the host's maintained credential redactor followed by a free-form secret detector at the common ledger-writing boundary. Its detection rules qualify the absolute plaintext-exclusion goal in Chapters~1 and~2.
+
+Inside \texttt{appendLedgerEntry}, \texttt{redactToolPayloadText} runs before \texttt{redactFreeFormSecrets} on both resource text and model intent, before length enforcement, hashing, or storage. This covers policy events, administrative changes, prompts, and every other caller. The HMAC authenticates the redacted values; no additional ledger field stores their plaintext originals. Failed-login usernames enter as untrusted resource text, never as authenticated actor identities.
+
+Ledger redaction always uses protected \texttt{tools} mode, independently of the ordinary application-log redaction setting. Registered secret values are masked first, followed by built-in patterns supplemented by operator patterns. The host redactor's 122 patterns cover structured credential fields, environment and configuration assignments, credential-bearing flags, authorization headers, URL and form parameters, password-bearing connection strings, PEM private keys, and supported provider tokens. Component-prefixed flags such as \texttt{--db-password} receive credential masking. Arguments such as \texttt{--password-file}, \texttt{--sort-key}, and \texttt{--first-pass} stay readable because their names do not identify credential values.
+
+Registered values and hinted pattern matches of at least 18 characters expose their first six and last four characters. Shorter values and fixed-mask contexts become \texttt{***}. PEM blocks keep their first and last lines, replacing the body with \texttt{\ldots{}redacted\ldots{}}. Table~\ref{tab:gov-redaction-examples} illustrates both passes.
+
+\begin{table}[htbp]
+\centering
+\caption{\textcolor{black}{Examples of what the ledger's two scrubbing passes record. Every value is synthetic.}}
+\label{tab:gov-redaction-examples}
+\footnotesize
+\color{black}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.19\textwidth}>{\raggedright\arraybackslash}p{0.39\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}@{}}
+\toprule
+Kind & Input & Recorded in the ledger \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Host redactor, \texttt{redact\allowbreak ToolPayloadText} (122 patterns)}} \\
+Environment assignment & \texttt{export DB\_PASSWORD=Tr0ub4dorXyz2024} & \texttt{export DB\_PASSWORD=***} \\
+Command-line flag & \texttt{mysql -u app -{}-password=hunter2hunter2} & \texttt{mysql -u app -{}-password=***} \\
+Authorization header & \texttt{Authorization: Bearer EXAMPLEtokenabcdef0123456789} & \texttt{Authorization: Bearer EXAMPL\ldots{}6789} \\
+Connection string & \texttt{postgres://\allowbreak app:S3cretPass99@\allowbreak db.internal:5432/prod} & \texttt{postgres://\allowbreak app:***@\allowbreak db.internal:5432/prod} \\
+Provider token & \texttt{ghp\_EXAMPLE0123456789abcd} & \texttt{ghp\_EX\ldots{}abcd} \\
+PEM private key & \texttt{-{}-{}-{}-{}-BEGIN RSA PRIVATE KEY-{}-{}-{}-{}-} and its body & body replaced by \texttt{\ldots{}redacted\ldots{}} \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Second pass, \texttt{redactFreeFormSecrets}}} \\
+Labelled password & \texttt{the staging password is Sunrise-42} & \texttt{the staging password is ***} \\
+Labelled PIN & \texttt{the backup PIN is 4417} & \texttt{the backup PIN is ***} \\
+Quoted passphrase & \texttt{the passphrase is "correct horse battery staple"} & \texttt{the passphrase is ***} \\
+Credential-named code & \texttt{token-like value QA-GAMMA-SECRET-7731} & \texttt{token-like value ***} \\
+Random-looking string & \texttt{paste Xk9qLm2RtV8wNz4PbH7sJd3F into the box} & \texttt{paste *** into the box} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The second pass replaces matches with \texttt{***}. After a credential-only label, such as password, passphrase, passcode, or one-time or recovery code, and a connector, it masks values containing a digit, symbol, or capital letter. A plain word is masked only at its clause's end and when it is not descriptive text. Labels with everyday meanings, including token, key, secret, credential, and PIN, require a digit in the value. References to a secret's location, such as an environment variable or configuration path, are excluded. Hyphen- or underscore-joined codes containing a credential label followed by a number are also masked.
+
+The entropy test examines unbroken alphanumeric pieces bounded by hyphens, underscores, or equals signs. A match requires at least twenty characters, both letter cases and digits, character-class changes at least 45 percent of the time, and entropy of at least 3.5 bits per character. Pieces decoding from base64 to readable text stay visible so encoded commands can be inspected. These bounds exclude layer-generated identifiers, hexadecimal digests, UUIDs, and camelCase names.
+
+Detection still permits unlabelled ordinary-word secrets, unquoted multiword passphrases, secrets used as field names, and secrets split across records to reach the ledger. Random-looking nonsecret identifiers can be masked, as can a 40-character mixed-case-and-slash sequence resembling a cloud access key, including within a path. These qualifications define what the two passes detect.
+
+The same passes scrub every string in host log records before serialization and truncation, including errors and JSON-encoded values. Coverage includes console and service output, exported telemetry, per-session trajectories, debugging files, the opt-in diagnostics timeline, node-host errors, and lines read from older logs. Conversation text and model-visible tool results are excluded so agents can use supplied credentials. The separate Codex wrapper process's error file is also outside this scrubbing boundary.
+
+Host-generated memory prompts, heartbeat check-ins, and plugin background prompts can quote conversation, memory, pending events, or files. Their ledger entries record the originating component, purpose, structure, length, and an HMAC-SHA256 fingerprint of the exact text under the installation key. Prompt words are excluded. Keyed fingerprints prevent ledger readers from testing guesses of short secrets in known templates. A key holder can compare a stored copy with the recorded fingerprint. Human prompts and model narration pass through both redactors before storage (Section~\ref{sec:gov-promptpath}).
+
+Redaction precedes truncation so credential labels and token prefixes reach the detector intact. Resource text is capped at 4,096 characters, with a suffix reporting the removed count. Model intent is capped at 500 characters and ends with an ellipsis when shortened. These shared limits bound caller-controlled text in every entry, including commands, rule descriptions, account-change explanations, and request reasons.
+
+Text redaction cannot reliably inspect credentials encoded as image pixels, compressed documents, or other binary formats. Attachment bytes enter a separate protected store. Only the store-derived SHA-256 digest, measured size, content-sniffed MIME type, and redacted filename reach the ledger; client-supplied metadata does not determine the record.
+
+Attachments use restrictive permissions under the governance directory and are named by digest. The supplied filename is metadata only, capped at 200 characters, preventing its use as a storage path. Streaming enforces an 8~MB upload limit before an oversized body is fully buffered; each account has a 64~MB quota. The dashboard receives neither content nor a retrieval URL and does not render attachments. A stored copy can be checked against its ledger digest. Figure~\ref{fig:gov-sanitization-write-path} shows text redaction and length enforcement before authentication, alongside this attachment-isolation path.
+
+\begin{figure}[htbp]
+    \centering
+    \resizebox{\textwidth}{!}{%
+    \begin{tikzpicture}[
+        node distance=11mm and 13mm,
+        sanText/.style={
+            gbox,
+            draw=blue!65!black,
+            fill=blue!8,
+            text=blue!30!black,
+            minimum width=37mm,
+            minimum height=15mm
+        },
+        sanAttach/.style={
+            gbox,
+            draw=teal!65!black,
+            fill=teal!9,
+            text=teal!30!black,
+            minimum width=37mm,
+            minimum height=15mm
+        },
+        sanGuard/.style={
+            gbox,
+            draw=orange!75!black,
+            fill=orange!10,
+            text=orange!35!black,
+            minimum width=39mm,
+            minimum height=15mm
+        },
+        sanStore/.style={
+            gstore,
+            draw=black!70,
+            fill=black!6,
+            minimum width=39mm,
+            minimum height=15mm
+        },
+        sanLedger/.style={
+            gstore,
+            draw=purple!70!black,
+            fill=purple!9,
+            text=purple!30!black,
+            minimum width=39mm,
+            minimum height=15mm
+        }
+    ]
+
+    \node[sanText] (textInput)
+        {Text-bearing event\\
+         \scriptsize resource, intent, prompt,\\[-1mm]
+         \scriptsize rule, or administrative record};
+
+    \node[sanGuard, right=of textInput] (redact)
+        {\texttt{redactToolPayloadText}\\
+         \scriptsize registered values and\\[-1mm]
+         \scriptsize recognized secret contexts\\[-1mm]
+         \scriptsize \textcolor{black}{then \texttt{redactFreeFormSecrets}}};
+
+    \node[sanGuard, right=of redact] (limit)
+        {Length enforcement\\
+         \scriptsize resource: 4,096 characters\\[-1mm]
+         \scriptsize intent: 500 characters};
+
+    \node[sanLedger, right=of limit] (ledger)
+        {\texttt{audit-ledger.jsonl}\\
+         \scriptsize HMAC covers the stored,\\[-1mm]
+         \scriptsize redacted entry};
+
+    \node[sanAttach, below=19mm of textInput] (upload)
+        {Binary attachment\\
+         \scriptsize raw upload body};
+
+    \node[sanGuard, right=of upload] (inspect)
+        {Streaming inspection\\
+         \scriptsize 8~MB limit, SHA-256,\\[-1mm]
+         \scriptsize MIME sniffing, and name};
+
+    \node[sanStore, right=of inspect] (attachmentStore)
+        {Protected attachment store\\
+         \scriptsize bytes named by digest;\\[-1mm]
+         \scriptsize 64~MB account quota};
+
+    \node[sanAttach, right=of attachmentStore] (metadata)
+        {Ledger metadata only\\
+         \scriptsize digest, size, MIME type,\\[-1mm]
+         \scriptsize and redacted filename};
+
+    \draw[gflow, draw=blue!65!black]
+        (textInput) -- (redact);
+    \draw[gflow, draw=orange!75!black]
+        (redact) -- (limit);
+    \draw[gflow, draw=purple!70!black]
+        (limit) -- (ledger);
+
+    \draw[gflow, draw=teal!65!black]
+        (upload) -- (inspect);
+    \draw[gflow, draw=teal!65!black]
+        (inspect) -- (attachmentStore);
+    \draw[gflow, draw=teal!65!black]
+        (attachmentStore) -- (metadata);
+    \draw[gflow, draw=purple!70!black]
+        (metadata.north) -- (ledger.south);
+
+    \node[glab, above=3mm of redact]
+        {Text sanitization path};
+    \node[glab, below=3mm of inspect]
+        {Attachment-isolation path};
+
+    \end{tikzpicture}%
+    }
+    \caption{Write-time sanitization and attachment separation}
+    \label{fig:gov-sanitization-write-path}
+\end{figure}
+
+\FloatBarrier
+
+Audit reads apply a separate disclosure boundary through \texttt{projectLedgerForActor}. As Figure~\ref{fig:gov-ledger-projection} shows, reader-scope filtering precedes role-based field masking. This removes unrelated agents' entries before their timestamps, sequence positions, actors, or action categories can enter the response. The stored JSONL chain is unchanged.
+
+Viewers receive assigned-agent entries and the six shared installation-policy kinds described in Section~\ref{sec:gov-administrative-logging}. Resource text becomes \texttt{[redacted for viewer role]} and intent becomes \texttt{[intent visible to users and administrators]}. Sequence, timestamp, agent, action, decision, attribution, and chain fields support read-only oversight; commands, paths, hosts, prompts, and model narration are hidden.
+
+Users receive full write-time-redacted entries for agents assigned by their managing Administrator and the shared installation-policy entries. Another User's prompt body becomes \texttt{[prompt text visible to its author and to administrators]}, including when both Users share the agent. Its time, author, agent, and outcome stay visible. Administrators and Root receive the complete organization view for investigation.
+
+Field masking prevents clients from recomputing entry HMACs from projected data. The separate server-side integrity path verifies the complete stored entries and returns a verdict with non-sensitive chain evidence. This separates verification of the authoritative, write-time-redacted chain from each reader's permitted disclosure.
+
+\begin{figure}[htbp]
+    \centering
+    \resizebox{\textwidth}{!}{%
+    \begin{tikzpicture}[
+        node distance=12mm and 16mm,
+        projStore/.style={
+            gstore,
+            draw=purple!70!black,
+            fill=purple!9,
+            text=purple!30!black,
+            minimum width=39mm,
+            minimum height=17mm
+        },
+        projProcess/.style={
+            gbox,
+            draw=blue!65!black,
+            fill=blue!8,
+            text=blue!30!black,
+            minimum width=39mm,
+            minimum height=17mm
+        },
+        projDecision/.style={
+            gdec,
+            draw=orange!75!black,
+            fill=orange!10,
+            text=orange!35!black,
+            minimum width=27mm,
+            minimum height=19mm,
+            inner sep=1.5mm
+        },
+        projViewer/.style={
+            gbox,
+            draw=gray!75!black,
+            fill=gray!10,
+            minimum width=54mm,
+            minimum height=16mm
+        },
+        projUser/.style={
+            gbox,
+            draw=teal!65!black,
+            fill=teal!9,
+            text=teal!30!black,
+            minimum width=54mm,
+            minimum height=16mm
+        },
+        projAdmin/.style={
+            gbox,
+            draw=green!55!black,
+            fill=green!9,
+            text=green!25!black,
+            minimum width=54mm,
+            minimum height=16mm
+        },
+        projVerify/.style={
+            gbox,
+            draw=purple!70!black,
+            fill=purple!6,
+            text=purple!30!black,
+            minimum width=43mm,
+            minimum height=15mm
+        }
+    ]
+
+    \node[projStore] (stored)
+        {Authoritative stored entry\\
+         \scriptsize write-time-redacted fields\\[-1mm]
+         \scriptsize and complete chain material};
+
+    \node[projProcess, right=of stored] (scope)
+        {\textcolor{black}{Reader-scope filter}\\
+         \scriptsize \textcolor{black}{filter by role and agent scope;}\\[-1mm]
+         \scriptsize \textcolor{black}{include shared policy events}};
+
+    \node[projDecision, right=of scope] (role)
+        {Reader\\role};
+
+    \node[projViewer, right=20mm of role, yshift=22mm] (viewer)
+        {\textbf{Viewer}\\
+         \scriptsize assigned agents\textcolor{black}{, installation policy}; resource and intent masked};
+
+    \node[projUser, right=20mm of role] (user)
+        {\textbf{User}\\
+         \scriptsize \textcolor{black}{assigned agents and installation policy;}\\
+         \scriptsize other users' prompt bodies masked};
+
+    \node[projAdmin, right=20mm of role, yshift=-22mm] (admin)
+        {\textbf{Administrator or Root}\\
+         \scriptsize complete organization audit view};
+
+    \node[projVerify, below=23mm of scope] (verify)
+        {Server-side chain verification\\
+         \scriptsize recompute HMACs from the\\[-1mm]
+         \scriptsize unprojected stored entries};
+
+    \node[projProcess, right=of verify] (verdict)
+        {Verification response\\
+         \scriptsize verdict and non-sensitive\\[-1mm]
+         \scriptsize chain evidence};
+
+    \draw[gflow, draw=purple!70!black]
+        (stored) -- (scope);
+    \draw[gflow, draw=blue!65!black]
+        (scope) -- (role);
+
+    \draw[gflow, draw=gray!75!black]
+        (role.east) -- ++(7mm,0) |- (viewer.west);
+    \draw[gflow, draw=teal!65!black]
+        (role.east) -- (user.west);
+    \draw[gflow, draw=green!55!black]
+        (role.east) -- ++(7mm,0) |- (admin.west);
+
+    \draw[gflow, draw=purple!70!black]
+        (stored.south) |- (verify.west);
+    \draw[gflow, draw=purple!70!black]
+        (verify) -- (verdict);
+
+    \node[glab, above=3mm of scope]
+        {Disclosure projection};
+    \node[glab, below=3mm of verify]
+        {Integrity path};
+
+    \end{tikzpicture}%
+    }
+    \caption{Role-dependent projection of the audit ledger}
+    \label{fig:gov-ledger-projection}
+\end{figure}
+
+\FloatBarrier
+

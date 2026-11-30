@@ -522,3 +522,66 @@ the acknowledgement of another chain's alert is a design question of its own; T9
 events to be visible and marked, which they are. Before T97 the dashboard showed this chain to
 nobody. Design: `mg/T97-INSTALLATION-LEDGER-VIEW-DESIGN.md` D7.
 Kind: **F** (a code change could remove it, once the acknowledgement's chain is decided).
+
+**L59 (added 2026-11-12 with T89; not in Chapter 3).** Ch3: none (C161 says a holder of the
+installation key can forge records of the running signing period; it states no more).
+The fact: a signing period's private key exists until the period ends (a day by default), and
+whoever holds it with the installation key can reseal and re-sign every entry since the last
+closed period. Somebody who stays in control of the host takes each new key as it is made, so
+signing periods bound what one theft can conceal, not what an occupation can. History from
+before the first period closed is covered only as it stood at that moment: the first closing
+statement signs the head it found, and cannot say whether anything before it had already been
+rewritten.
+Plainly: stealing the keys once lets the thief change at most the current day's entries without
+the signatures showing it; someone who keeps control of the server can keep changing each new
+day's.
+Why it is not closed: a shorter period shrinks the window (a setting, D4) and none removes it;
+closing it needs the key to be unusable by the host's owner, which is T89's first question
+(L62). The standalone verifier's remembered head covers the running period when it is run from
+another machine (D13). Design: `mg/T89-LEDGER-SIGNING-DESIGN.md` D4, D5, §5.
+Kind: **T**, **M** (the window is measurable: one period).
+
+**L60 (added 2026-11-12 with T89; not in Chapter 3).** Ch3: none.
+The fact: an ended period's private key is destroyed by overwriting its file and replacing it. A
+journalling filesystem, an SSD's spare blocks, a filesystem snapshot or a backup taken during
+the period may still hold the bytes. The running key is also in the Gateway's memory.
+Plainly: "destroyed" means the file no longer holds the key; it does not prove no copy of it
+exists anywhere on the disk or in a backup.
+Why it is not closed: secure erasure is a property of the storage, not of the application. The
+operator rule that follows is stated (leave `ledger-signing/current.json` out of backups;
+`docs-notes/LINUX-INSTALL.md`). Design: D15, D16.
+Kind: **S**, **T**.
+
+**L61 (added 2026-11-12 with T89; not in Chapter 3).** Ch3: none (C161 describes the browser's
+check and the standalone verifier's; it claims independence from the host only for the
+verifier run on another machine).
+The fact: the browser's check of the signing history runs in dashboard code served by the
+Gateway it checks. An attacker in full control of the host can serve a dashboard that omits the
+check or clears the remembered key, so against that attacker the browsers prove nothing. They
+catch a rewrite by anyone who changed the files and not the served dashboard. Without a secure
+context (HTTPS or localhost) a browser cannot verify signatures and compares the remembered key
+with the signing history only.
+Plainly: the dashboard's own warning can be switched off by someone who controls the server. The
+check that cannot be is the script run on a different computer.
+Why it is not closed: code a web page runs comes from its server; the alternatives are a
+browser extension or the standalone verifier, and the verifier was built (D13). It protects
+only if somebody runs it elsewhere and keeps its `--anchor` file there.
+Kind: **T**, **S**; **F** (a browser extension would remove the browser half).
+
+**L62 (added 2026-11-12 with T89; not in Chapter 3).** Ch3: none.
+The fact, in two parts. (a) Trust on first use: a browser or verifier that first sees the
+installation after its history was rebuilt trusts the rebuilt one; history older than the
+oldest key any of them remembers has no outside reference; a browser remembers per web address,
+and a private window or cleared site data starts again. A restore, a reinstall or a lost
+signing key raises the same notice as an attack, and a person decides which it was (the
+acceptance is recorded, D11). (b) T89's first question stays open: the installation key is
+still a file its host's administrator can read, and the signing service, TPM and OpenBao
+options that would keep it from being read were compared and not built (design §2). The
+installation ledger's closing statements are verified for Root, but a break or a contradiction
+is written to the organisation's chain only (L58 stands).
+Plainly: the memory starts when somebody first looks, and it cannot tell a deliberate reinstall
+from an attack without a person saying so. The key itself is no better hidden than before.
+Why it is not closed: (a) is what "no key recorded at install time" costs, chosen by Kinan
+(2026-11-12) over recording the first key off the server, which remains possible by keeping the
+verifier's anchor file from the first day; (b) needs hardware the VPS lacks or a second server.
+Kind: **T**, **S**; (b) **F**, future work for Chapter 5.

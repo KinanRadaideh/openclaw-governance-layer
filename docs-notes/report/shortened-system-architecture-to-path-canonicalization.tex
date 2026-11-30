@@ -1,0 +1,573 @@
+\subsection{System Architecture}
+\label{sec:gov-arch}
+
+Governance runs inside the OpenClaw Gateway through an operator path for administrative requests and an agent path for pre-execution checks. Both use shared identity, policy, and audit state, connecting dashboard changes to subsequent agent evaluations (Figure~\ref{fig:gov-architecture}).
+
+The operator opens \texttt{openclaw dashboard}, using an SSH tunnel for remote access, authenticates to the Gateway through a shared secret or trusted device, then opens Settings $\rightarrow$ Governance. A named governance login or existing session supplies the role, organization, and agent scope checked by the Governance HTTP API. Gateway access grants no governance authority. The API performs authorized reads and writes, records administrative changes, and returns their outcomes to the dashboard. Enforcement occurs in the Gateway.
+
+Agent calls reach \texttt{runBeforeToolCallHook} directly or through the secondary-runtime relay. The policy engine resolves the registered agent and organization, normalizes file paths, and evaluates the applicable policy. An \texttt{allow} continues through other host controls, a \texttt{deny} blocks execution, and an \texttt{ask} holds the call for an authorized response or expiry. Calls with no identified governed resource are recorded as \texttt{ungoverned}. Approval handling connects the two paths through the same ownership and scope checks.
+
+State below \texttt{\textasciitilde/.openclaw/governance/} separates installation-wide accounts, sessions, agent registration, the ledger key, and checkpoints from organization records under \texttt{groups/<groupId>/}. Those records hold policy, audit history, requests, attachments, conversations, and pending decisions. Both paths establish organization and scope before accessing them. The HMAC-chained writer places administrative changes and tool decisions in the organization's ledger, linking how policy was configured to how it was applied.
+
+\begin{figure}[htbp]
+\centering
+\makebox[\textwidth][c]{%
+\resizebox{1.2\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=7mm and 16mm,
+  archOperator/.style={gbox, draw=blue!65!black, fill=blue!8,
+    text=blue!30!black, minimum width=39mm},
+  archAgent/.style={gbox, draw=teal!65!black, fill=teal!9,
+    text=teal!30!black, minimum width=39mm},
+  archSecurity/.style={gbox, draw=orange!70!black, fill=orange!11,
+    text=orange!35!black, minimum width=43mm},
+  archCore/.style={gbox, draw=violet!65!black, fill=violet!9,
+    text=violet!35!black, minimum width=43mm},
+  archAudit/.style={gbox, draw=magenta!55!black, fill=magenta!8,
+    text=magenta!30!black, minimum width=46mm},
+  archStore/.style={gstore, draw=black!50, fill=black!4,
+    minimum width=62mm, minimum height=19mm},
+  archAllow/.style={gbox, draw=green!55!black, fill=green!10,
+    text=green!28!black, minimum width=31mm},
+  archDeny/.style={gbox, draw=red!60!black, fill=red!8,
+    text=red!35!black, minimum width=31mm},
+  archAsk/.style={gbox, draw=orange!70!black, fill=orange!12,
+    text=orange!35!black, minimum width=31mm},
+  archAuditFlow/.style={-{Stealth[length=2mm]},
+    draw=magenta!55!black}
+]
+  % The operator opens the dashboard before authentication.
+  \node[archOperator] (ui)
+    {Operator browser\\
+     \scriptsize open dashboard: \texttt{openclaw dashboard}\\
+     \scriptsize SSH tunnel for remote access};
+
+  \node[archAgent, right=54mm of ui] (agent)
+    {Agent tool call\\
+     \scriptsize direct or relayed from a secondary runtime};
+
+  \node[archSecurity, below=10mm of ui] (auth)
+    {Gate 1: Gateway authentication\\
+     \scriptsize shared secret or trusted device};
+
+  \node[archSecurity, below=18mm of auth] (account)
+    {Gate 2: governance identity\\
+     \scriptsize governance login or existing session\\
+     \scriptsize role and agent-scope authorization};
+
+  \node[archCore, below=of account] (api)
+    {Governance HTTP API\\
+     \scriptsize authorized administrative reads and writes\\
+     \scriptsize \texttt{/control-ui/governance}};
+
+  \node[archCore, below=10mm of agent] (hook)
+    {\texttt{runBeforeToolCallHook}\\
+     \scriptsize central pre-execution interception};
+
+  \node[archCore, below=of hook] (engine)
+    {\texttt{evaluateGovernancePolicy}\\
+     \scriptsize reads the agent registry and organization policy\\
+     \scriptsize resolves identity, resource, and decision};
+
+  \node[archAllow, right=19mm of engine, yshift=13mm] (allow)
+    {\textbf{ALLOW}\\
+     \scriptsize continue to host execution controls};
+
+  \node[archDeny, right=19mm of engine] (deny)
+    {\textbf{DENY}\\
+     \scriptsize call refused};
+
+  \node[archAsk, right=19mm of engine, yshift=-13mm] (ask)
+    {\textbf{ASK}\\
+     \scriptsize wait for human approval};
+
+  % Place the audit writer below both entry paths.
+  \node[archAudit, below=15mm of api, xshift=39mm] (ledger)
+    {HMAC-chained audit writer\\
+     \scriptsize tool decisions and administrative changes};
+
+  \node[archStore, below=15mm of ledger, xshift=-39mm]
+    (installation)
+    {\textbf{Installation-wide state}\\[2pt]
+     \scriptsize \texttt{users.json} $\cdot$
+       \texttt{sessions.json} $\cdot$ \texttt{agents.json}\\
+     \scriptsize ledger key $\cdot$
+       \texttt{ledger-checkpoint.json}};
+
+  \node[archStore, below=15mm of ledger, xshift=39mm] (group)
+    {\textbf{Organization-scoped state}\\[2pt]
+     \scriptsize \texttt{groups/<groupId>/policy.json}
+       $\cdot$ \texttt{audit-ledger.jsonl}\\
+     \scriptsize rule requests $\cdot$ attachments
+       $\cdot$ conversations $\cdot$ pending decisions};
+
+  \coordinate (statemid) at
+    ($(installation.south)!0.5!(group.south)$);
+
+  \node[gnote, below=1mm of statemid]
+    {Stored below \textasciitilde/.openclaw/governance/};
+
+  \draw[gflow, draw=blue!55!black]
+    (ui) -- (auth);
+
+  % Navigation follows successful Gateway authentication.
+  % This label represents a browser interaction.
+  \draw[gflow, draw=orange!65!black]
+    (auth) --
+    node[glab, midway, fill=white, inner sep=2pt, align=center]
+      {Then open Settings $\rightarrow$ Governance}
+    (account);
+
+  \draw[gflow, draw=violet!55!black]
+    (account) -- (api);
+
+  \draw[gflow, draw=teal!55!black]
+    (agent) -- (hook);
+
+  \draw[gflow, draw=violet!55!black]
+    (hook) -- (engine);
+
+  \draw[gflow, draw=green!50!black]
+    (engine.north east) --
+    node[glab, above] {allow}
+    (allow.west);
+
+  \draw[gflow, draw=red!55!black]
+    (engine.east) --
+    node[glab, above] {deny}
+    (deny.west);
+
+  \draw[gflow, draw=orange!65!black]
+    (engine.south east) --
+    node[glab, below] {ask}
+    (ask.west);
+
+  \draw[archAuditFlow]
+    (api.south) --
+    node[glab, left] {administrative writes}
+    (ledger.north west);
+
+  \draw[archAuditFlow]
+    (engine.south) --
+    node[glab, right] {tool decisions}
+    (ledger.north east);
+
+  \draw[archAuditFlow]
+    (ledger.south west) --
+    node[glab, left, pos=0.55] {key + checkpoint}
+    (installation.north east);
+
+  \draw[archAuditFlow]
+    (ledger.south east) --
+    node[glab, right, pos=0.55] {append ledger}
+    (group.north west);
+
+  \begin{scope}[on background layer]
+    \node[
+      draw=violet!35,
+      fill=violet!2,
+      dashed,
+      rounded corners=4pt,
+      inner sep=8pt,
+      fit=(auth)(account)(api)(hook)(engine)(ledger)
+    ] (gw) {};
+
+    \node[
+      draw=black!25,
+      fill=black!1,
+      rounded corners=4pt,
+      inner sep=7pt,
+      fit=(installation)(group)
+    ] (state) {};
+  \end{scope}
+
+  \node[
+    gnote,
+    fill=white,
+    text=violet!35!black,
+    anchor=south west,
+    xshift=1mm
+  ] at (gw.north west)
+    {OpenClaw Gateway process};
+
+  \node[
+    gnote,
+    fill=white,
+    anchor=south west,
+    xshift=1mm
+  ] at (state.north west)
+    {Governance state};
+
+\end{tikzpicture}}}
+\caption{Governance layer within the OpenClaw Gateway.}
+\label{fig:gov-architecture}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Policy Engine}
+\label{sec:gov-gate}
+
+The policy engine evaluates each attempted action under the policy of the registered agent's organization. It extracts and normalizes the resource identified by the tool specification, then evaluates core denials, rebuilt from source whenever policy is loaded, together with baseline and operator-authored rules. Denials take precedence over allowances, and an unresolved action follows the configured human-approval behavior. The following subsections describe the rule model, evaluation order, path handling, baseline policy, and folder grants.
+
+\subsubsection{Rule Model}
+
+The store, engine, and dashboard share \texttt{PolicyRule}, illustrated in Figure~\ref{fig:gov-code-rule-model}. Rules combine resource kind and pattern with permission, tier, scope, and lifetime. Identity metadata records the rule, creation time, and creator; a required description supplies its purpose and displayed title.
+
+Patterns are compiled and bounded before storage and match only their resource kind: command, path, or network. Path access is read, write, or both when omitted. Command patterns match the entire command, including argument paths and hosts, so broad patterns authorize broad arguments and trigger dashboard warnings (Section~\ref{sec:gov-dashboard}).
+
+For URLs with hosts, network matching lower-cases the hostname, removes trailing dots, and normalizes alternative IPv4 spellings to dotted decimal. Scheme, port, and URL path are outside this model, as are Chapter~1's port-bearing example and Chapter~2's proposed full-URL and payload inspection. The dashboard warns about URL-shaped patterns and required literal capitals; capitals within regex escapes or character classes do not themselves prevent matching. Browser navigation checks the named address. Hostless addresses, including local files, are matched as raw addresses and receive no permission from hostname allowances. Redirects, clicked destinations, and page-script requests are outside these checks.
+
+Matching denials override allowances. Tiers distinguish core, baseline, and administrator-authored rules (Section~\ref{sec:baseline-pol}). Core denials are rebuilt from source on each policy load. Self-protecting rules cannot be disabled; Root can disable other core denials through audited changes. Missing descriptions make rules malformed. Malformed allowances are dropped, and malformed denials stay active with warning descriptions, preventing incomplete allowances from granting access.
+
+Omitted agent scope makes a rule global. Agent-specific rules, folder grants, postures, and escalation overrides require organization registration, preventing unknown identifiers from acquiring future permissions. Invalid expiry timestamps make rules inactive and displayed as expired. Permissions intended for one task use expiry times; the task-bound lifetimes proposed in Chapter~1 are not implemented. Creation order is reported for authoring conflicts and does not override denial precedence.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.90\textwidth}{!}{%
+\begin{tikzpicture}[
+  ruleTitle/.style={
+    draw=violet!65!black,
+    fill=violet!10,
+    rounded corners=3pt,
+    text width=14.1cm,
+    align=center,
+    inner sep=5pt,
+    font=\normalsize\bfseries
+  },
+  ruleBox/.style={
+    rounded corners=3pt,
+    text width=6.7cm,
+    minimum height=2.3cm,
+    align=left,
+    inner sep=5pt,
+    font=\small
+  }
+]
+  \node[ruleTitle] (title)
+    {Policy rule: fields and omitted-field defaults};
+
+  \node[
+    ruleBox,
+    draw=blue!60!black,
+    fill=blue!5,
+    below=3mm of title.south west,
+    anchor=north west
+  ] (matching)
+    {\textbf{Resource matching}\\[3pt]
+     \texttt{resourceKind}: command, path, network\\
+     \texttt{pattern}: regular expression\\
+     Both fields are required.};
+
+  \node[
+    ruleBox,
+    draw=teal!60!black,
+    fill=teal!5,
+    right=3mm of matching
+  ] (permissions)
+    {\textbf{Permission}\\[3pt]
+     \texttt{effect}: allow or deny; default: allow\\
+     \texttt{access}: read or write (paths only);\\
+     omitted: both};
+
+  \node[
+    ruleBox,
+    draw=orange!65!black,
+    fill=orange!7,
+    below=3mm of matching
+  ] (protection)
+    {\textbf{Tier and protection}\\[3pt]
+     \texttt{tier}: core, baseline, admin; default: admin\\
+     \texttt{selfProtecting}: optional flag preventing\\
+     a protective core rule from being disabled};
+
+  \node[
+    ruleBox,
+    draw=violet!60!black,
+    fill=violet!5,
+    right=3mm of protection
+  ] (scope)
+    {\textbf{Agent scope}\\[3pt]
+     \texttt{agentId}: optional agent identifier\\
+     Present: applies to that agent\\
+     Omitted: global rule};
+
+  \node[
+    ruleBox,
+    draw=green!45!black,
+    fill=green!5,
+    below=3mm of protection
+  ] (lifetime)
+    {\textbf{Lifetime}\\[3pt]
+     \texttt{createdAt}: required creation time\\
+     \texttt{expiresAt}: optional expiry time\\
+     Omitted expiry: indefinite};
+
+  \node[
+    ruleBox,
+    draw=magenta!55!black,
+    fill=magenta!5,
+    right=3mm of lifetime
+  ] (identity)
+    {\textbf{Identity and explanation}\\[3pt]
+     \texttt{id}: required rule identifier\\
+     \texttt{description}: required reason and title\\
+     \texttt{createdBy}: optional creator};
+
+\end{tikzpicture}%
+}
+\caption{Policy-rule fields and defaults.}
+\label{fig:gov-code-rule-model}
+\end{figure}
+
+\FloatBarrier
+
+\subsubsection{Evaluation Order}
+\label{sec:gov-evaluation-order}
+
+Before execution, \texttt{evaluateGovernancePolicy} checks registration and containment, extracts resources, and tests denials before allowances. Each outcome enters the hash-chained ledger before return, with model intent when captured for the turn.
+
+An unregistered agent is blocked with \texttt{agent-not-registered}, recorded in the installation ledger for events lacking an organization. The error instructs an Administrator to register it. For registered agents, direct or inherited lockdown blocks the call. Calls relayed from the native Codex harness are also blocked when the agent lacks permission for that backend. Both containment outcomes are recorded and apply in both postures.
+
+Tool specifications provide resource kind, access direction, and extraction. Missing specifications or empty results record \texttt{ungoverned}, with \texttt{no-extractor} or \texttt{no-resource-extracted}, and continue in either posture. Such records distinguish coverage gaps from policy allowances. A shell command's named working folder is checked first as a path read. Denials block in both postures; missing allowances block under \texttt{enforce}. This check records the command beside the folder and never requests approval, which could otherwise release an unapproved command. Path-tool parameters are resolved before matching so execution uses the evaluated path (Section~\ref{sec: path-canonz}).
+
+Matching considers resource kind, access, expiry, and agent scope. Active global or agent-scoped denials from every tier block the whole call. Each denied resource is recorded; the returned reason identifies the first refusal and its rule description. Core refusals also state that policy cannot override them. Tiers govern who may change rules, and all matching denials block the call in either posture.
+
+If no denial matches, every resource receives an allowance-pass entry. Matches record \texttt{allow} and the rule identifier. Misses record \texttt{default-deny}, with \texttt{deny} when escalation is off or \texttt{ask} otherwise. Agent escalation overrides the policy default; applicable user restrictions can disable it. Direct execution under \texttt{enforce} requires allowances for every resource. Mixed allowed and unmatched paths in one edit are handled together; the permitted part is not executed separately.
+
+Posture applies after matching. Under \texttt{monitor}, permission misses are recorded as under \texttt{enforce}, then execution continues without approval. Denials and containment still block. Under \texttt{enforce}, misses block when escalation is off and otherwise wait for approval within the selected response window. Expiry or \textit{Deny} blocks the action. \textit{Allow once} permits it; \textit{Always allow} additionally files a rule request requiring Administrator or Root approval for future permission (Section~\ref{sec:gov-persistent-approvals}). Resolutions are recorded, and permitted calls continue through remaining host checks.
+
+Figure~\ref{fig:gov-decision} shows the \texttt{enforce} sequence. Solid arrows show requests or forward actions, dashed horizontal arrows show returned results, and dashed vertical lines show participant lifelines. This ordering prevents an allowance, including a later broad grant, from overriding registration, containment, or a matching denial. Monitor mode supports observation of missing permissions with denials in force.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  seqAgent/.style={gbox, draw=teal!65!black, fill=teal!9,
+    text=teal!30!black, minimum width=20mm},
+  seqPipeline/.style={gbox, draw=blue!65!black, fill=blue!8,
+    text=blue!30!black, minimum width=22mm},
+  seqEngine/.style={gbox, draw=violet!65!black, fill=violet!9,
+    text=violet!35!black, minimum width=22mm},
+  seqRegistry/.style={gbox, draw=cyan!55!black, fill=cyan!8,
+    text=cyan!25!black, minimum width=22mm},
+  seqLedger/.style={gbox, draw=magenta!55!black, fill=magenta!8,
+    text=magenta!30!black, minimum width=22mm},
+  seqHuman/.style={gbox, draw=orange!70!black, fill=orange!11,
+    text=orange!35!black, minimum width=20mm},
+  seqAgentLife/.style={draw=teal!45!black, dashed},
+  seqPipelineLife/.style={draw=blue!45!black, dashed},
+  seqEngineLife/.style={draw=violet!45!black, dashed},
+  seqRegistryLife/.style={draw=cyan!45!black, dashed},
+  seqLedgerLife/.style={draw=magenta!45!black, dashed},
+  seqHumanLife/.style={draw=orange!55!black, dashed}
+]
+  \node[seqAgent]    at (0,0)    (agent)    {LLM agent};
+  \node[seqPipeline] at (2.9,0)  (pipeline) {Tool pipeline};
+  \node[seqEngine]   at (5.8,0)  (engine)   {Policy engine};
+  \node[seqRegistry] at (8.7,0)  (registry) {Agent registry};
+  \node[seqLedger]   at (11.5,0) (ledger)   {Audit ledger};
+  \node[seqHuman]    at (14.2,0) (human)    {Human};
+
+  \draw[seqAgentLife]    (0,-0.45)    -- (0,-9.25);
+  \draw[seqPipelineLife] (2.9,-0.45)  -- (2.9,-9.25);
+  \draw[seqEngineLife]   (5.8,-0.45)  -- (5.8,-9.25);
+  \draw[seqRegistryLife] (8.7,-0.45)  -- (8.7,-9.25);
+  \draw[seqLedgerLife]   (11.5,-0.45) -- (11.5,-9.25);
+  \draw[seqHumanLife]    (14.2,-0.45) -- (14.2,-9.25);
+
+  \draw[gflow, draw=teal!55!black]
+    (0,-1.0) -- node[glab, above, text=teal!30!black]
+    {tool call} (2.9,-1.0);
+  \draw[gflow, draw=blue!55!black]
+    (2.9,-1.7) -- node[glab, above, text=blue!30!black]
+    {evaluate(tool, params)} (5.8,-1.7);
+
+  \draw[gflow, draw=violet!55!black]
+    (5.8,-2.4) -- node[glab, above, text=violet!35!black]
+    {resolve group} (8.7,-2.4);
+  \draw[gdash, draw=cyan!55!black]
+    (8.7,-3.0) -- node[glab, above, text=cyan!25!black]
+    {groupId, or no record} (5.8,-3.0);
+  \draw[gdash, draw=red!55!black]
+    (5.8,-3.7) -- node[glab, above, text=red!35!black]
+    {block: register the agent first} (0,-3.7);
+
+  \draw[gflow, draw=violet!55!black]
+    (5.8,-4.4) -- ++(0.8,0) -- ++(0,-0.55) -- (5.8,-4.95);
+  \coordinate (evaluation) at (5.8,-4.68);
+  \node[glab, right=12mm of evaluation, align=left,
+    text=violet!35!black]
+    {locked down?\\extract resource\\deny rules, then allow rules};
+
+  \draw[gflow, draw=magenta!55!black]
+    (5.8,-5.7) -- node[glab, above, text=magenta!30!black]
+    {append decision + intent} (11.5,-5.7);
+
+  \draw[gdash, draw=green!50!black]
+    (5.8,-6.45) -- node[glab, above, text=green!28!black]
+    {allow} (2.9,-6.45);
+  \draw[gflow, draw=green!50!black]
+    (2.9,-7.1) -- node[glab, above, text=green!28!black]
+    {tool executes} (0,-7.1);
+  \draw[gdash, draw=red!55!black]
+    (5.8,-7.8) -- node[glab, above, text=red!35!black]
+    {block, with reason} (0,-7.8);
+
+  \draw[gflow, draw=orange!65!black]
+    (5.8,-8.5) -- node[glab, above, text=orange!35!black]
+    {approval request} (14.2,-8.5);
+  \draw[gdash, draw=orange!65!black]
+    (14.2,-9.15) -- node[glab, above, text=orange!35!black]
+    {allow once / always / deny} (5.8,-9.15);
+\end{tikzpicture}}
+
+\caption[Policy decision sequence]{\footnotesize Tool-call evaluation and
+decision flow in the shipped \texttt{enforce} posture.}
+\label{fig:gov-decision}
+\end{figure}
+
+\FloatBarrier
+\newpage
+
+\subsubsection{Path Canonicalization}
+\label{sec: path-canonz}
+
+Path resolution ensures that equivalent spellings and symbolic links are evaluated by the location reached. It supplies the ledger representation and canonical absolute path for file tools and host-derived patch paths. Searches resolve their start directory, defaulting to the session workspace, \texttt{.}, when omitted.
+
+Resolution expands \texttt{\textasciitilde}, parses valid \texttt{file://} paths, joins relative paths to the workspace, and collapses \texttt{.} and \texttt{..}. Asynchronous \texttt{realpath} follows links, allowing other Gateway work to continue. If \texttt{/workspace/notes} links to \texttt{/etc}, \texttt{notes/passwd} resolves to \texttt{/etc/passwd}. For files not yet created, the deepest existing ancestor is resolved before missing segments are reattached. Resolving the workspace root likewise supports linked workspaces. Windows comparisons ignore case and treat backslashes as separators; Linux treats both as significant.
+
+After containment is confirmed, internal paths are recorded relative to the workspace with forward slashes and no \texttt{..}, keeping project rules portable. Matching tests both relative and absolute forms. External paths use only the absolute form. Thus \texttt{src/../../etc/passwd} under \texttt{/workspace} becomes \texttt{/etc/passwd} and cannot match \texttt{\^{}src/.*\$}. Matching denials block in both postures; misses follow the enforcement and escalation sequence above.
+
+The default layout places additional agents' folders inside the default agent's workspace, and configured workspaces may also lie elsewhere. The host configuration identifies these workspaces. Paths inside another agent's workspace use absolute form only, so the enclosing agent's relative allowances, including its baseline read rule, do not match. This boundary changes the matching forms and adds no denial, so an absolute allowance can authorize access. An unlisted read under \texttt{enforce} requires escalation or is blocked. The request names the destination agent, whose owning Administrator or Root may allow it; accounts managing the reading agent may deny it (Section~\ref{sec:gov-escalation-routing}). On agent deletion, the operator chooses whether to move its folder to the trash. A folder left in place becomes part of the enclosing workspace (Section~\ref{sec:gov-lifecycle}).
+
+A symbolic link changed between evaluation and execution could cause one file to be approved and another opened, a time-of-check-to-time-of-use (TOCTOU) race. To narrow it, a redirecting link causes the tool's path parameter to be replaced with its resolved absolute path before resource extraction. For permitted calls, the replacement reaches subsequent hooks and execution in both postures, aligning evaluation with use. Patch operations use host-derived paths and have no path parameter to replace. Replacing the resolved object after evaluation or creating a link at a new file's final segment can still redirect access. Closing these races requires evaluation and execution to share an open file handle.
+
+Recursive searches are checked at their start directory because results are unknown beforehand. In-process result filtering removes denied resources and nested-agent paths. The native Codex harness has no such filter, so these results are recorded and reach the model (Section~\ref{sec:gov-security}). Figure~\ref{fig:gov-pathnorm} shows resolution, selection of matching forms, and the outcome when no rule matches.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=9mm and 10mm,
+  pathInput/.style={
+    gbox,
+    draw=blue!65!black,
+    fill=blue!8,
+    text=blue!30!black,
+    text width=39mm
+  },
+  pathStep/.style={
+    gbox,
+    draw=violet!65!black,
+    fill=violet!8,
+    text=violet!35!black,
+    text width=42mm
+  },
+  pathChoice/.style={
+    gdec,
+    draw=teal!65!black,
+    fill=teal!10,
+    text=teal!30!black
+  },
+  pathForm/.style={
+    gbox,
+    draw=teal!65!black,
+    fill=teal!7,
+    text=teal!30!black,
+    text width=56mm,
+    minimum height=19mm
+  },
+  pathRule/.style={
+    gbox,
+    draw=black!60,
+    fill=black!4,
+    text width=69mm,
+    minimum height=17mm
+  },
+  pathMiss/.style={
+    gbox,
+    draw=red!65!black,
+    fill=red!7,
+    text=red!35!black,
+    text width=94mm,
+    minimum height=20mm
+  },
+  pathFlow/.style={
+    gflow,
+    draw=black!65
+  }
+]
+
+  % Input and canonicalization stages.
+  \node[pathInput] (raw)
+    {\textbf{Agent-supplied path}\\[2pt]
+     \texttt{src/../../etc/passwd}\\
+     \scriptsize session workspace: \texttt{/workspace}};
+
+  \node[pathStep, right=of raw] (resolve)
+    {\textbf{1. Resolve the spelling}\\[2pt]
+     expand \textasciitilde{} and \texttt{file://}\\
+     make absolute and collapse \texttt{..}};
+
+  \node[pathStep, right=of resolve] (links)
+    {\textbf{2. Follow symbolic links}\\[2pt]
+     use \texttt{realpath}\\
+     resolve the location actually reached};
+
+  \draw[pathFlow, draw=blue!55!black] (raw) -- (resolve);
+  \draw[pathFlow, draw=violet!55!black] (resolve) -- (links);
+    
+  % Select the forms that may be matched.
+  \node[pathChoice, below=12mm of resolve] (scope)
+    {Inside this workspace\\
+     and outside every nested\\
+     \textcolor{black}{configured agent workspace?}};
+
+  \node[pathForm, below left=13mm and 17mm of scope] (inside)
+    {\textbf{Yes: test two forms}\\[2pt]
+     workspace-relative: \texttt{src/app.ts}\\
+     canonical absolute: \texttt{/workspace/src/app.ts}};
+
+  \node[pathForm, below right=13mm and 17mm of scope,
+        line width=0.8pt] (outside)
+    {\textbf{No: test the absolute form only}\\[2pt]
+     canonical resource: \texttt{/etc/passwd}\\
+     \scriptsize \textcolor{black}{external path or another configured agent's workspace}};
+
+  \draw[pathFlow, draw=violet!55!black]
+  (links.south) -- (scope.north);
+  \draw[pathFlow, draw=teal!55!black]
+    (scope.west) -| node[glab, above, text=teal!30!black] {yes} (inside.north);
+  \draw[pathFlow, draw=teal!55!black]
+    (scope.east) -| node[glab, above, text=teal!30!black] {no} (outside.north);
+
+  % Policy matching and the example outcome.
+  \node[pathRule, below=18mm of scope, yshift=-27mm] (rule)
+    {\textbf{3. Test every valid form against policy rules}\\[2pt]
+     example allowance: \texttt{\^{}src/.*\$}\\
+     \scriptsize \texttt{/etc/passwd} does not match};
+
+  \draw[pathFlow, draw=teal!55!black] (inside.south) |- (rule.west);
+  \draw[pathFlow, draw=teal!55!black] (outside.south) |- (rule.east);
+
+  \node[pathMiss, below=of rule] (miss)
+    {\textbf{NO MATCHING ALLOW RULE}\\[2pt]
+     \texttt{enforce} + approval off: deny\qquad
+     \texttt{enforce} + on-miss: request approval\\
+     \texttt{monitor}: record the miss and continue};
+
+  \draw[pathFlow, draw=red!55!black]
+    (rule) -- node[glab, right, text=red!35!black] {no other rule matches} (miss);
+
+\end{tikzpicture}%
+}
+
+\caption[Path canonicalization and rule matching]
+{\footnotesize Path canonicalization and rule matching.}
+
+\label{fig:gov-pathnorm}
+\end{figure}
+
+\FloatBarrier
+

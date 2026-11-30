@@ -1,0 +1,326 @@
+\subsection{Runtime Management}
+\label{sec:gov-runs}
+
+Runtime management bounds dashboard execution and applies governance to both in-process agents and the separately authorized helper runtime.
+
+\subsubsection{Task and Slot Model}
+\label{sec:gov-task-slot}
+
+The process-local run registry tracks each dashboard prompt's identifier, agent, account, and abort controller. Admission checks the two-per-account limit before the six-per-installation limit and names the exceeded limit on rejection. A five-minute timer triggers cancellation. Running tasks are not recovered after a Gateway restart.
+
+Figure~\ref{fig:gov-taskslot} separates task visibility from occupied capacity. Cancel or the kill switch marks a task \textit{Stopping} and signals abort, keeping its slot until execution ends. Settlement clears the timer, releases the slot, and marks \textit{Saving reply}. The row stays visible in the conversation and \textit{Active agent sessions} until conversation and ledger storage complete or error cleanup removes it. Disappearance does not prove that both conversation and ledger writes succeeded. Cancellation does not release capacity early because an abort signal is a request, not confirmation that the model call or tool has ended. Releasing the slot at settlement lets new work begin before result storage finishes.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm and 13mm]
+  \tikzset{tsState/.style={gbox, text width=24mm, minimum height=16mm}}
+  \node[tsState, draw=teal!65!black, fill=teal!9] (run)
+    {\textbf{Running}\\\scriptsize listed, holds a slot,\\Cancel available};
+  \node[tsState, right=of run, draw=orange!70!black, fill=orange!11] (stop)
+    {\textbf{Stopping}\\\scriptsize listed, holds a slot,\\Cancel disabled};
+  \node[tsState, right=of stop, draw=blue!65!black, fill=blue!8] (save)
+    {\textbf{Saving reply}\\\scriptsize listed,\\slot released};
+  \node[tsState, right=of save] (done)
+    {\textbf{Finished}\\\scriptsize no longer listed};
+  \draw[gflow] (run) -- node[above, font=\scriptsize] {stop} (stop);
+  \draw[gflow] (stop) -- node[above, font=\scriptsize] {ends} (save);
+  \draw[gflow] (save) -- node[above, font=\scriptsize] {saved} (done);
+  \draw[gflow] (run.south) -- ++(0,-6mm) -| node[glab, pos=0.25]
+    {model returns} (save.south);
+  \draw[decorate, decoration={brace, amplitude=4pt}]
+    ([yshift=2mm]run.north west) -- ([yshift=2mm]stop.north east)
+    node[midway, above=3pt, font=\scriptsize]
+    {counts toward 2 per account and 6 per installation};
+\end{tikzpicture}
+\caption{Dashboard task states and execution-slot release}
+\label{fig:gov-taskslot}
+\end{figure}
+
+\subsubsection{Secondary Runtime Governance}
+\label{sec:gov-secondary-runtime}
+
+Both runtimes reach the shared pre-execution check (Figure~\ref{fig:gov-twopaths}). In-process calls reach it directly; Codex app-server tools invoke a configured \texttt{PreToolUse} relay that submits the call and returns the host result. Every tool on a real installation requires this relay in both postures. If both relay transports are unavailable, the generated relay returns a denial that blocks Codex execution. This protection depends on the configured relay path; arbitrary helper failures or host-controlled changes can fall outside it.
+
+Codex's \texttt{PostToolUse} hook supplies feedback but cannot replace model-visible results. A denied file in a recursive search result can be recorded and still reach the model. In-process searches filter such results. Figure~\ref{fig:gov-codexgates} shows the authorization required for this runtime. Root controls installation-wide enablement because it changes host configuration and model access for every agent. The agent's owner or Root controls its individual permission. Both default to off and both are required. With the backend disabled, agents run in-process.
+
+Native calls lacking agent permission are blocked in both postures, because the check concerns where the agent may run at all, and are recorded as \texttt{agent-not-permitted-on-codex}. Lockdown is checked first, so locked calls record lockdown.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=6mm and 8mm]
+  \node[gbox, text width=22mm] (session) {Agent session on the Codex
+    backend};
+  \node[gbox, right=of session, text width=30mm, draw=violet!65!black,
+    fill=violet!9] (backend) {Backend enabled for the installation?\\
+    \scriptsize set by Root};
+  \node[gbox, right=of backend, text width=30mm, draw=blue!65!black,
+    fill=blue!8] (agent) {Agent permitted?\\\scriptsize set by its owner
+    or Root};
+  \node[gbox, right=of agent, text width=24mm, draw=green!55!black,
+    fill=green!10] (relay) {Tool calls relayed to the gate};
+  \node[gbox, below=8mm of backend, text width=30mm] (noBackend)
+    {\scriptsize Backend unavailable; agents run in-process};
+  \node[gbox, below=8mm of agent, text width=40mm, draw=red!60!black,
+    fill=red!8] (noAgent) {\scriptsize Each tool call blocked and recorded
+    as \texttt{agent-not-permitted-on-codex}};
+  \draw[gflow] (session) -- (backend);
+  \draw[gflow] (backend) -- node[glab, above=1mm] {yes} (agent);
+  \draw[gflow] (agent) -- node[glab, above=1mm] {yes} (relay);
+  \draw[gflow] (backend) -- node[glab, right] {no} (noBackend);
+  \draw[gflow] (agent) -- node[glab, right] {no} (noAgent);
+\end{tikzpicture}
+}
+\caption{Permissions for the native Codex harness}
+\label{fig:gov-codexgates}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Tenancy and Agent Registry}
+\label{sec:gov-tenant}
+
+An organization is the top-level governance boundary, grouping accounts, registered agents, policy, and audit records under one Root. One installation supports one organization (Section~\ref{sec:gov-tenancy-model}). Accounts and agents carry its identifier, and organization files occupy its own folder (Figure~\ref{fig:gov-tenant}). Agent routes check registration in the caller's organization, rejecting unknown or deleted identifiers. A claimed installation rejects another Root; another organization requires another installation. Deletion keeps the old ledger separate from any replacement organization's records.
+
+The registry stores each agent's host identifier, display name, organization, owner, creation time, and Codex permission. Unregistered agents cannot act or receive assignments because their applicable policy and ownership are undefined.
+
+Workspace separation includes every host-configured agent, even before governance registration. Resolved paths inside nested agent folders are excluded from the enclosing agent's workspace-relative allowances and in-process search results. Under default \texttt{enforce}, an unlisted read requires approval from the destination agent's owner or Root; escalation \texttt{off} blocks it. An absolute-path rule can authorize access. This is policy separation within the shared Gateway operating-system account. The boundary ends when the nested agent is no longer configured; Section~\ref{sec:gov-lifecycle} explains leftover-folder handling.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm and 9mm]
+  \node[gstore, align=left, font=\scriptsize] (home)
+    {\textbf{Governance directory} (installation-wide)\\[3pt]
+     \begin{tabular}{@{}ll@{}}
+     \texttt{users.json} & accounts, each with \texttt{groupId}\\
+     \texttt{agents.json} & agents, each with \texttt{groupId}\\
+     \texttt{sessions.json} & dashboard sessions\\
+     \texttt{ledger.key} & installation key\\
+     \texttt{ledger-checkpoint.json} & ledger checkpoints
+     \end{tabular}};
+  \node[gstore, right=of home, align=left, font=\scriptsize] (org)
+    {\textbf{\texttt{groups/}\textit{groupId}\texttt{/}} (one organization)\\[3pt]
+     \begin{tabular}{@{}ll@{}}
+     \texttt{policy.json} & rules, postures, lockdowns\\
+     \texttt{audit-ledger.jsonl} & the audit ledger\\
+     \texttt{rule-requests.json} & rule requests\\
+     \texttt{pending-decisions.json} & unanswered escalations\\
+     \texttt{conversations.json} & conversations and attachments
+     \end{tabular}};
+  \draw[gflow] (home.east) -- (org.west);
+\end{tikzpicture}
+\caption{Governance state storage}
+\label{fig:gov-tenant}
+\end{figure}
+
+\subsection{Agent Lifecycle}
+\label{sec:gov-lifecycle}
+
+Table~\ref{tab:gov-agent-lifecycle} distinguishes registration, ownership changes, and deletion. Each operation appends administrative records and does not rewrite earlier ledger entries. Failed logging after a completed deletion produces an audit warning.
+
+\begin{table}[htbp]
+\centering
+\caption{Agent lifecycle operations.}
+\label{tab:gov-agent-lifecycle}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{\dimexpr0.62\textwidth-4\tabcolsep\relax}@{}}
+\toprule
+\textbf{Operation} & \textbf{Who} & \textbf{Effect} \\
+\midrule
+Create an agent & Administrator or Root & Adds the agent to OpenClaw's
+configuration and registers it, with an owner \\
+Register an existing agent & Administrator or Root & \leavevmode{\color{black}Registers an agent
+that OpenClaw already has. An Administrator becomes its owner. Root chooses
+the owner, with Root selected initially} \\
+Rename & Owner or Root & Changes the display name. The identifier is
+fixed because rules and ledger entries use it \\
+Change owner & Owner or Root & Moves the agent to another Administrator or Root.
+Users and Viewers of the previous owner lose the agent \\
+Remove from governance & Owner or Root & Deletes the registry record and
+all assignments. The agent stays in OpenClaw and can no longer act \\
+Delete from OpenClaw's agent list & Owner or Root & Also deletes the
+agent's configuration entry and clears its governance policy. Its files,
+jobs, and sessions stay on the host \\
+Delete as OpenClaw does & Owner or Root & \leavevmode{\color{black}Runs the host's deletion
+to move eligible files to the trash. Governance policy and conversations
+are also cleared. A working folder inside a
+surviving agent's workspace needs the separate trash-or-keep choice} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Registration accepts configured agents and reports inherited policy. Administrators own agents they create or register; Root chooses an owner, initially Root. Transfer confirmation lists assignments that will be lost, including when there are none. An Administrator owning agents cannot be demoted or deleted. Governance removal blocks calls, but existing policy can apply after re-registration.
+
+Host deletion requires choosing list-only or full deletion, and neither is preselected. List-only keeps jobs, approvals, sessions, and files, which a reused identifier inherits with notice. Full deletion invokes host safety checks and cleanup, also clearing dashboard conversations and unsent attachments. Ledger-referenced attachments are kept. Host refusal precedes any registration change.
+
+Both modes initially leave folders nested in surviving workspaces. A separate, unselected choice moves the folder to the Gateway account's recoverable \texttt{.Trash} or leaves it readable by the enclosing agent. Recoverable trash allows mistaken removal to be reversed. Trash preflight blocks deletion if the agent is working, another configured workspace is inside, or governance storage is inside. After deletion, movement is restricted to the enclosing workspace. Failure reports continued readability and the next step; the ledger records the choice and outcome. Organization deletion selects one host mode for all agents, leaves nested folders in place with that outcome recorded, and keeps the organization ledger.
+
+\subsection{Management Interface}
+\label{sec:gov-dashboard}
+
+Governance HTTP routes enforce permissions behind the Control UI dashboard (Table~\ref{tab:gov-dashboard-sections}). Cross-workspace approval cards and pending decisions disable unauthorized allow choices and name who can approve, so a deny-only respondent can identify the required account.
+
+\begin{table}[htbp]
+\centering
+\caption{Dashboard sections, grouped by purpose.}
+\label{tab:gov-dashboard-sections}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{\dimexpr0.50\textwidth-4\tabcolsep\relax}@{}}
+\toprule
+\textbf{Purpose} & \textbf{Sections} & \textbf{What an operator does
+there} \\
+\midrule
+Working with agents & \textit{Your agents}; the organization's agent
+registry & Prompt an agent and read its conversation. Administrators and
+Root create, register, edit, and delete agents \\
+Oversight & \textit{Waiting for your answer}; \textit{Awaiting your
+decision}; \textit{Active agent sessions}; \textit{Emergency kill switch} &
+Answer escalations, cancel tasks, and lock down agents \\
+Policy & \textit{Policy}; \textit{Agent permissions}; \textit{Rule
+requests} & Read and write rules, grant folders, set postures and
+escalation, and propose or decide rule requests \\
+Audit & \textit{Audit ledger} & Filter entries and verify the chain \\
+Accounts & \textit{Identity}; \textit{Accounts} (Root); \textit{Your
+accounts} (Administrator) & Sign in, and manage accounts and their
+assigned agents \\
+Installation & \textit{Deployment and network posture}; the organization
+settings (Root) & Check the deployment and delete the organization \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Policy views show the required description before its expression. Descriptions allow up to 500 characters; folder grants require a purpose. Rule creation and request previews warn about broad commands, interpreter access, and URL-shaped network patterns, because network matching uses normalized hostnames, excluding scheme and path. Warnings explain risk and do not block rules. Nested-agent deletion tooltips identify the forthcoming folder choice.
+
+Root's deployment view warns on installation or agent-level \texttt{monitor}, naming overridden agents; the posture check passes when all enforce. Other rows report append-only protection and unacknowledged integrity alerts, including external policy edits. Administrators and Root see alerts until Root acknowledges them with a reason. Verification distinguishes intact chains containing alerts from uninterrupted history and identifies declared missing entries. Witness contradictions appear to the browser account that proved them. Root can \textit{Finish deleting} accounts with incomplete cleanup or auditing.
+
+Errors give reasons and remedies; failed reloads mark sections possibly outdated. The ledger loads 200 entries and initially displays 50; verification reads the full chain. Responses use \texttt{Cache-Control: no-store}. The service worker caches build files, and local storage holds the signed witness receipt (Section~\ref{sec:gov-ledger-verification}); policy and conversations are not cached for offline use.
+
+\subsection{System Security}
+\label{sec:gov-security}
+
+Table~\ref{tab:gov-security-limits} defines the protections and their limits. Governed tool access does not isolate the operating-system account executing those tools.
+
+\begingroup
+\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.16\textwidth}>{\raggedright\arraybackslash}p{\dimexpr0.42\textwidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr0.42\textwidth-2\tabcolsep\relax}@{}}
+\caption{\textcolor{black}{Security boundaries and their operational limits.}}
+\label{tab:gov-security-limits}\\
+\toprule
+\textbf{Area} & \textbf{Protection} & \textbf{Limit} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Area} & \textbf{Protection} & \textbf{Limit} \\
+\midrule
+\endhead
+Reaching the dashboard & \leavevmode{\color{black}The intended deployment uses a loopback
+Gateway and SSH tunnel. A claimed installation rejects a second Root} &
+An unclaimed installation is claimed by whoever creates Root first,
+so Root is created immediately after deployment \\
+File paths & The tool opens the exact path the gate evaluated
+(Figure~\ref{fig:gov-toctou}) & A target replaced after the check, or a
+link created at a path that did not yet exist, is not detected \\
+Search results & In-process searches remove results the policy denies &
+On the native Codex harness such results are recorded and still reach the
+model (Section~\ref{sec:gov-secondary-runtime}) \\
+Prompt injection & \leavevmode{\color{black}Tool calls reach the gate; recognized resources
+are checked and unevaluated calls are recorded as \texttt{ungoverned}} &
+The layer limits what an agent does. It does not stop the
+agent from being persuaded \\
+Interpreter rules & \leavevmode{\color{black}Risk warnings and a keyed policy-file seal
+detect edits outside the store at the next load and raise integrity alerts} &
+\leavevmode{\color{black}Detection does not block the changed policy. A key holder can
+seal an edit. Rollback or deletion combined with a Gateway restart can escape
+the process-local counter check} \\
+Audit ledger & Keyed hash chain, checkpoint, integrity alerts, and the
+dashboard witness (Section~\ref{sec:gov-ledger-verification}) &
+\leavevmode{\color{black}The checkpoint is stored on the ledger's host. The installation
+key is held there too, and a key holder can forge entries. Automatic append-only permissions apply on Windows with a
+non-elevated Gateway. Detection also depends on surviving checkpoints or
+browser receipts} \\
+\leavevmode{\color{black}Approvals} &
+\leavevmode{\color{black}Governance escalations from every channel are answered on the
+dashboard by authorized named accounts. \textit{Always allow} also files a
+rule request} &
+\leavevmode{\color{black}The Control UI's own chat receives no notice directing it to
+the dashboard. Channel access settings determine who can send prompts. Other
+host approvals use their own authorization surfaces} \\
+Kill switch & \leavevmode{\color{black}Aborts agent runs and ends associated background
+shell processes, reporting whether exit was confirmed} &
+\leavevmode{\color{black}Agent creation can block the Gateway, including the stop route.
+Work still running when the two-second confirmation window closes is reported as an unconfirmed stop. Measurements belong in Chapter~4} \\
+\leavevmode{\color{black}Shell commands and browser} &
+\leavevmode{\color{black}Command rules govern the whole command text. Path rules
+evaluate a named working folder, and a miss blocks execution. Network rules
+evaluate named browser navigation} &
+\leavevmode{\color{black}Listing through a link can leave the project. A node or sandbox working folder
+is evaluated as a Gateway-host path. Network policy is not rechecked after a
+clicked link or a page-script request. Redirect targets are also outside
+named-navigation checks} \\
+\leavevmode{\color{black}Secrets in logs and host storage} &
+\leavevmode{\color{black}Host log sinks and audit stores apply pattern and free-form
+scrubbing. Host-generated background prompts are recorded as described facts
+with a keyed fingerprint. Their text is excluded} &
+\leavevmode{\color{black}Unlabelled ordinary-word secrets can pass. Host control exposes
+conversations, model credentials, configuration, and the installation key.
+Previously written diagnostics are not rewritten by scrubbing} \\
+\leavevmode{\color{black}Account deletion and cookies} &
+\leavevmode{\color{black}Session revocation precedes account removal. Malformed cookie
+escapes are treated as missing sessions and receive the sign-in response} &
+\leavevmode{\color{black}Failed revocation prevents deletion. Later cleanup or audit
+failure is reported for Root to finish} \\
+Tool coverage & Every host tool is either governed or listed with a reason
+(Table~\ref{tab:gov-ungoverned}) & Ungoverned tools run without a policy
+check \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+The gate resolves symbolic links, evaluates the resolved path, and supplies it directly to the tool. Repointing the original link cannot change that target. Replacing the target itself with a link after evaluation, or adding a link where the path did not exist, can still redirect access (Figure~\ref{fig:gov-toctou}).
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=4mm and 5mm]
+  \tikzset{
+    tStep/.style={gbox, text width=33mm, minimum height=14mm, font=\scriptsize},
+    tRow/.style={font=\small\bfseries, align=right, text width=22mm}
+  }
+  % Row 1: the closed case.
+  \node[tRow] (r1) {Link\\repointed\\\normalfont\scriptsize(closed)};
+  \node[tStep, right=of r1] (a1) {Gate resolves \texttt{notes} to
+    \texttt{report.txt} and allows it};
+  \node[tStep, right=of a1] (a2) {Link \texttt{notes} repointed to a
+    secret file};
+  \node[tStep, right=of a2, draw=green!55!black, fill=green!10] (a3) {Tool
+    opens \texttt{report.txt}, the path the gate evaluated};
+  % Row 2: the open case.
+  \node[tRow, below=8mm of r1] (r2) {Target\\replaced\\\normalfont\scriptsize(open)};
+  \node[tStep, right=of r2] (b1) {Gate resolves \texttt{notes} to
+    \texttt{report.txt} and allows it};
+  \node[tStep, right=of b1] (b2) {\texttt{report.txt} replaced by a link
+    to a secret file};
+  \node[tStep, right=of b2, draw=red!60!black, fill=red!8] (b3) {Tool opens
+    \texttt{report.txt} and follows the new link};
+  \foreach \x/\y in {a1/a2, a2/a3, b1/b2, b2/b3} { \draw[gflow] (\x) -- (\y); }
+  \draw[gflow, black!45] ([yshift=-6mm]b1.south west) --
+    node[below, font=\scriptsize] {time} ([yshift=-6mm]b3.south east);
+\end{tikzpicture}
+}
+\caption{The time between checking a path and opening it}
+\label{fig:gov-toctou}
+\end{figure}
+
+An interpreter allowance such as \texttt{\textasciicircum python3 .*\$} permits supplied code under the Gateway account, including edits that add allowances or set \texttt{monitor}. The \texttt{runs-arbitrary-code} warning identifies this exposure and does not block the rule because some tasks require code execution.
+
+With a usable installation key, the policy seal authenticates content, organization identifier, and write counter. Loading detects missing or mismatched seals, counter rollback against the process-local maximum, and removal of a previously loaded file. Detection raises an alert until Root acknowledges it with a reason. Validated policy and mandatory rules still apply, preventing external file edits from disabling the control plane through automatic rejection. A key holder can produce a valid seal. Separate-account execution excluding governance storage is unevaluated future work for Chapter~5.
+
+Audit scrubbing detects recognized secrets, including prose-labelled values. Host-generated prompts use descriptive facts and keyed fingerprints. Section~\ref{sec:gov-ledger-sanitization} details detection limits and the separate treatment of conversations and execution credentials.
+
+\FloatBarrier
+
+\section{Summary}
+\label{sec:gov-designsummary}
+
+The developed design addresses the requirements in Section~\ref{sec:gov-requirements}. It combines pre-execution policy checks, four-tier scoped access, tamper-evident logging, and dashboard intervention. In \texttt{enforce}, unmatched actions can enter human approval before default denial. \texttt{Monitor} permits them after recording, subject to mandatory restrictions. Calls outside resource evaluation are recorded as \texttt{ungoverned}. Section~\ref{sec:gov-security} qualifies these protections. Chapter~4 evaluates the requirements, including confirmed-stop timing and tamper detection.
+

@@ -128,6 +128,15 @@ separate execution permission and attacker control required for every scenario.
 
 ### T89: research protected use of the ledger key (added 2026-11-04)
 
+**The key-evolution half is BUILT (2026-11-12)**: signing periods on top of the unchanged HMAC
+chain, forward security by destroying each ended period's private key, the verdict beside the
+chain's, the browsers' and the offline checker's remembered keys, and the recorded procedures
+for a restore, a reinstall or a lost key. Design `mg/T89-LEDGER-SIGNING-DESIGN.md` D1–D17,
+record `mg/WORK-LOG-2026-11-12.md` §1, report items C161/C162, limitations L59–L62. **Still
+open, research first:** the task's original question, protecting the installation key itself
+from extraction (the signing service, TPM and OpenBao options of the comparison below); the
+design document's §2 table is the state of that comparison.
+
 **Open, research and comparison first; Kinan decides before implementation.**
 Kinan requests ways to secure the installation key used for HMAC so the system
 can use it without exposing its plaintext value to those with control of the
@@ -180,6 +189,45 @@ design to T88's attacker-controlled execution scenarios.
   burden, latency, availability, failure behavior,
   backup/recovery, rotation, revocation and independent/offline verification.
   Identify implications for existing ledgers and keys without changing them.
+- **Key evolution, anchored by the dashboard's browsers (added 2026-11-12, Kinan's
+  choice among three anchor options).** Goal: a key taken once must not be usable
+  forever, and no operator should have to record a first public key at install
+  time. Design to research: keep the HMAC chain exactly as it is (each entry's
+  HMAC covers `prevHash`, so the head commits to all history); at the end of
+  each period the server signs "organisation G reached seq N with hash H" with
+  that period's Ed25519 private key, signs the next period's public key with it,
+  and deletes it (forward security: Bellare–Yee 2003, Schneier–Kelsey 1998;
+  signed heads as in Certificate Transparency). The anchor is trust on first
+  use, as SSH `known_hosts` does: every dashboard load hands the browser the
+  current public key and latest signed head; the browser keeps the newest key it
+  has seen and, on the next visit, itself checks an unbroken handover chain from
+  that key to today's. A history rebuilt from scratch cannot link to a key a
+  browser remembers. This extends the T73 witnesses, whose HMAC receipts only the
+  server can check and anyone holding the key can mint (`ledger-witness.ts`
+  header). Signatures are required, not optional: a browser can check a
+  signature with a public key, never an HMAC without the secret. Research
+  points: period length and signing a head at clean shutdown; the window since
+  the last signed head (HMAC only, as today); attacker present before a
+  browser's first visit; history older than the earliest remembered key; lost
+  browser storage; deletion of signed heads with the ledger tail (checkpoint
+  and witnesses); private-key deletion on disk (journaling, backups); existing
+  ledgers needing no migration. **Weakness found 2026-11-12, research first:**
+  the browser's check runs in dashboard code served by the server it checks, so
+  an attacker with full control can serve a dashboard that skips the check or
+  clears the remembered key; against that attacker the anchor holds only where
+  the checker's code is not served by the server (e.g. `scripts/verify-ledger.mjs`
+  run from the operator's own machine, remembering the key on first run, or a
+  browser extension). **Behaviour changes to assess:** today a receipt from
+  another installation is dropped silently, and under this design a rebuilt
+  chain must alarm instead, so a legitimate reinstall, server move, restore
+  from an older backup or lost current private key would also alarm unless a
+  deliberate, recorded hand-over path exists (which an attacker must not be
+  able to use); backups must exclude period private keys; one memory per
+  dashboard address (IP, hostname, tunnel each separate). Rejected for now, recorded for the report:
+  sequential-work/VDF time anchors (prove only a minimum duration of control,
+  hardware-speed assumption, CPU cost) and TPM endorsement anchors (vendor CA,
+  no real TPM on the VPS). Publishing the first key off the server stays an
+  optional strengthening, not a requirement.
 - **Deliverable and completion:** provide cited evidence, a comparison of viable
   options, a recommended architecture and its owner boundary, remaining risks,
   and a safe proof-of-concept plan using disposable keys and isolated state.
