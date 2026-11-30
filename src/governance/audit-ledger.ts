@@ -32,6 +32,17 @@ import { join } from "node:path";
 import { redactFreeFormSecrets } from "../logging/redact-free-form.js";
 import { redactToolPayloadText } from "../logging/redact.js";
 import { MAX_INTENT_LENGTH } from "./agent-intent.js";
+import {
+  isLedgerIntegrityAlert,
+  LEDGER_GAP_ACTION,
+  LEDGER_INTEGRITY_ACTOR,
+  LEDGER_SIGNING_BREAK_ACTION,
+  LEDGER_WITNESS_ACTION,
+  POLICY_FILE_ALERT_ACTION,
+} from "./ledger-alert-kinds.js";
+// The ledger's alert kinds moved to their own file on 2026-11-12 (T89 took this
+// one past its line limit); re-exported so this stays their one address.
+export * from "./ledger-alert-kinds.js";
 import { withFileLock } from "./file-lock.js";
 import { forgetLedgerFileProtection, protectLedgerFile } from "./ledger-append-only.js";
 import {
@@ -668,60 +679,6 @@ export type AppendLedgerEntryInput = {
 };
 
 /**
- * The labelled actor of the entries the ledger writes about itself (T73).
- *
- * Not an account and holding no tier, like `host-prompt` and `hitl-approval`, and
- * reserved for the same reason (`RESERVED_ACTOR_NAMES` in admin-audit.ts): an
- * account of this name would write entries a reader could not tell from the
- * ledger's own integrity alerts.
- */
-export const LEDGER_INTEGRITY_ACTOR = "ledger-integrity";
-
-/**
- * A gap line: the checkpoint and the ledger disagreed when an append came to
- * write, and this entry records how, before anything else is written (T73).
- */
-export const LEDGER_GAP_ACTION = "governance.ledger.gap";
-
-/**
- * A dashboard witness held a receipt for an entry the ledger no longer holds as
- * it was (T73, idea 4). Written by `ledger-witness.ts`.
- */
-export const LEDGER_WITNESS_ACTION = "governance.ledger.witness-contradiction";
-
-/**
- * The policy file was changed by something other than the governance store (T86 D9).
- * Written by `policy-seal.ts`. An alert about governance's own records, shown with the
- * two above, but not about the chain, which is intact: see `isGovernanceIntegrityAlert`.
- */
-export const POLICY_FILE_ALERT_ACTION = "governance.policy.file-changed";
-
-/** Whether an entry is one of the ledger's own integrity alerts. */
-export function isLedgerIntegrityAlert(entry: LedgerEntry): boolean {
-  return (
-    entry.entryKind === "admin" &&
-    entry.actor === LEDGER_INTEGRITY_ACTOR &&
-    entry.keyed === true &&
-    (entry.toolName === LEDGER_GAP_ACTION || entry.toolName === LEDGER_WITNESS_ACTION)
-  );
-}
-
-/**
- * Whether an entry is any integrity alert a person is shown (T73's banner): the ledger's
- * own, and the policy file's (T86 D9). Verification counts the first kind only, because
- * a changed policy file leaves the chain intact.
- */
-export function isGovernanceIntegrityAlert(entry: LedgerEntry): boolean {
-  return (
-    isLedgerIntegrityAlert(entry) ||
-    (entry.entryKind === "admin" &&
-      entry.actor === LEDGER_INTEGRITY_ACTOR &&
-      entry.keyed === true &&
-      entry.toolName === POLICY_FILE_ALERT_ACTION)
-  );
-}
-
-/**
  * Checkpoints this process has already confirmed are in the chain, per group.
  *
  * Only consulted when the checkpoint is behind the head by more than one entry,
@@ -927,7 +884,10 @@ async function recordCheckpointDisagreement(
 export async function appendIntegrityAlert(
   groupId: string,
   fields: {
-    toolName: typeof LEDGER_WITNESS_ACTION | typeof POLICY_FILE_ALERT_ACTION;
+    toolName:
+      | typeof LEDGER_WITNESS_ACTION
+      | typeof POLICY_FILE_ALERT_ACTION
+      | typeof LEDGER_SIGNING_BREAK_ACTION;
     resource: string;
     ruleId: string;
   },
@@ -995,6 +955,10 @@ export async function appendLedgerEntry(
 ): Promise<LedgerEntry> {
   await ensureGroupDir(groupId);
   const key = await loadLedgerKey();
+  // T89: a due signing period is closed before this entry goes in. Outside the
+  // lock (closing reads heads under it); never throws or begins signing; a
+  // dynamic import because that module reads heads through this one.
+  await (await import("./ledger-signing.js")).rollLedgerSigningIfDue();
   // The lock covers read-head + append as one unit, across processes.
   return withFileLock(ledgerFilePath(groupId), async () => {
     const prior = await recordCheckpointDisagreement(groupId, await readChainHead(groupId), key);

@@ -404,6 +404,25 @@ export const enGovernance: TranslationMap = {
       // T73: a chain that verifies with the ledger's own alerts in it is intact
       // *since* them, and must not read as "intact" alone.
       intactWithAlerts: "Intact since {count} integrity alert(s)",
+      // T89: the ledger against what each ended signing period signed.
+      signedHistory: "Signed history",
+      installationSignedHistory: "Installation ledger signed history",
+      signedHistoryHow:
+        "At the end of each signing period the installation signs how far this ledger had got, hands over to the next period's key and destroys the old key. This check uses only the public keys: it compares the ledger with what each ended period signed, so a history rewritten afterwards does not match, even when it was rewritten with the ledger's own key.",
+      signedHistoryNone:
+        "No signing period has ended yet (period {period} began {time}), so the entries so far are protected by the ledger's key alone.",
+      signedHistoryEvidence:
+        "Agrees with what {count} ended period(s) signed, through entry #{seq}. Later entries are protected by the ledger's key alone until period {period} ends.",
+      signedHistoryEvidenceEmpty:
+        "Agrees with what {count} ended period(s) signed; the ledger was empty when they ended. Period {period} is running.",
+      signedHistoryBreaks:
+        "Signing period(s) {periods} began with no handover, because the signing key before was lost or replaced. Each is recorded in the ledger as an integrity alert, and signatures from before a break cannot vouch for the keys after it.",
+      signedHistoryRecheck:
+        "Run {command} on another machine, against a copy of the governance directory, for the same check done by code this server does not supply.",
+      signedAgrees: "Agrees",
+      signedAgreesSinceBreaks: "Agrees since {count} break(s)",
+      signedDisagrees: "Does not agree",
+      signedNothingYet: "Nothing signed yet",
       alertsHeading: "Integrity alerts recorded in the chain",
       alertMissing: "Entries #{from}–#{to} are missing.",
       // T97: the installation chain's events, shown to Root only, numbered in their own chain.
@@ -430,6 +449,30 @@ export const enGovernance: TranslationMap = {
       witnessContradicted:
         "This browser saw the audit ledger reach entry #{seq} on an earlier visit, and the ledger no longer holds that entry as it was. This was recorded in the ledger as an integrity alert; Root has been asked to review it.",
       witnessDismiss: "Dismiss",
+      // The remembered signing key (T89), shown to every tier until it is accepted.
+      signingBreak:
+        "This browser remembers this installation's ledger signing key from {time} (signing period {period}).",
+      signingBreakUndated:
+        "This browser remembers this installation's ledger signing key from an earlier visit (signing period {period}).",
+      signingReason: {
+        "rolled-back":
+          "The signing history the installation now shows ends at an earlier period than that.",
+        "different-key":
+          "The signing history the installation now shows names a different key for that period.",
+        handover:
+          "The signing history the installation now shows does not continue from that key: period {period} was not signed over by the period before it.",
+        "not-current":
+          "The signing history the installation now shows does not end at the key it says is current.",
+        head: "The installation could not show a statement signed with the key its signing history ends at.",
+      },
+      signingBreakMeaning:
+        "The audit history may have been rebuilt, or the installation was restored from an earlier copy, reinstalled, or lost its signing key. Tell Root before relying on the ledger.",
+      signingBreakRecorded: "This was recorded in the ledger as an integrity alert.",
+      signingAccept: "Trust the history as it is now",
+      signingAcceptTitle: "Trust the current signing history?",
+      signingAcceptMessage:
+        "Do this only if you know why the signing history changed: a restore from a backup, a reinstall, or a lost signing key that Root has looked into.\n\nThis browser will forget the key it remembered and trust the installation as it is now. Your choice is recorded in the audit ledger under your name.",
+      signingAcceptConfirm: "Trust it",
     },
     freshness: {
       // Not "the rest of the page is current": when every panel failed, that was

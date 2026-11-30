@@ -29,6 +29,66 @@ export type GovernanceWitnessResult = {
   alertSeq?: number;
   /** The head now, to keep for next time. `null` while the ledger is empty. */
   head: GovernanceLedgerReceipt | null;
+  /**
+   * The signing half of the exchange (T89). `null` when the server could not
+   * produce it this time, absent from a server that predates it.
+   */
+  signing?: GovernanceSigningWitness | null;
+};
+
+/** One signing period's public record; `handover` is the previous period's signature over it. */
+export type GovernanceSigningLineageRecord = {
+  period: number;
+  publicKey: string;
+  startedAt: string;
+  handover?: string;
+};
+
+/** "The ledger of `groupId` had reached entry `seq` with fingerprint `hash`", signed by a period. */
+export type GovernanceSignedLedgerHead = {
+  groupId: string;
+  period: number;
+  seq: number;
+  hash: string;
+  signedAt: string;
+  kind: "closing" | "interim";
+  signature: string;
+};
+
+/** What this browser keeps about the signing key, and brings back (T89). */
+export type GovernanceSigningAnchor = {
+  period: number;
+  publicKey: string;
+  /** The installation's seal over the two above; only the server can make one. */
+  keyReceipt: string;
+  /** When this browser stored it, for the notice to say. */
+  seenAt: string;
+};
+
+/** Mirrored by hand from `LedgerSigningWitness` in `src/governance/ledger-signing-witness.ts`. */
+export type GovernanceSigningWitness = {
+  period: number;
+  publicKey: string;
+  startedAt: string;
+  keyReceipt: string;
+  head: GovernanceSignedLedgerHead | null;
+  /** From the period this browser remembers (inclusive) to the running one. */
+  lineage: GovernanceSigningLineageRecord[];
+  /** The server's own verdict on the anchor this browser brought back. */
+  anchor: "none" | "consistent" | "unverifiable" | "contradicted";
+  alertSeq?: number;
+};
+
+/** Mirrored by hand from `LedgerSigningVerification` in `src/governance/ledger-signing-verify.ts`. */
+export type GovernanceSigningVerification = {
+  established: boolean;
+  ok: boolean;
+  currentPeriod?: number;
+  currentStartedAt?: string;
+  periodsChecked: number;
+  signedThroughSeq?: number;
+  breaks: number[];
+  problems: string[];
 };
 
 /** One of the ledger's own integrity alerts that Root has not acknowledged. */
@@ -130,4 +190,6 @@ export type GovernanceLedgerVerification = {
    * the organisation's verdict above: two chains, two heads.
    */
   installation?: Omit<GovernanceLedgerVerification, "installation">;
+  /** The ledger against what each ended signing period signed (T89). */
+  signing?: GovernanceSigningVerification;
 };

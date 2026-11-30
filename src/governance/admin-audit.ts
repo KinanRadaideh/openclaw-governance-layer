@@ -24,6 +24,7 @@ import {
   appendLedgerEntry,
   LEDGER_GAP_ACTION,
   LEDGER_INTEGRITY_ACTOR,
+  LEDGER_SIGNING_BREAK_ACTION,
   LEDGER_WITNESS_ACTION,
   POLICY_FILE_ALERT_ACTION,
   type LedgerEntry,
@@ -263,6 +264,14 @@ export const ADMIN_ACTIONS = {
   ledgerWitnessContradiction: LEDGER_WITNESS_ACTION,
   /** The policy file changed outside the store (T86 D9), written by `policy-seal.ts`. */
   policyFileChanged: POLICY_FILE_ALERT_ACTION,
+  /** A signing period began with no handover (T89), written by `ledger-signing.ts`. */
+  ledgerSigningKeyReplaced: LEDGER_SIGNING_BREAK_ACTION,
+  /**
+   * An account told its browser to trust a signing history that does not continue
+   * from the key that browser remembered (T89). Written for the account, so Root
+   * can see who accepted a changed history, and when.
+   */
+  ledgerSigningAnchorAccept: "governance.ledger.signing-anchor-accept",
   /**
    * Root acknowledged one of those alerts, with a stated reason. The alert stays
    * in the chain for ever; this entry is what stops the dashboard raising it.

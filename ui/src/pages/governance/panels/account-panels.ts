@@ -711,9 +711,21 @@ export function renderUsersSection(props: AccountsPanelProps): TemplateResult | 
               });
             }}
           >
-            ${ASSIGNABLE_ROLE_OPTIONS.map(
-              (option) => html`<option value=${option.value}>${option.label}</option>`,
-            )}
+            ${
+              // **`selected` on the option, not only `.value` on the select.** The
+              // options are rebuilt after a create, and a select whose options are
+              // replaced falls back to its first one while the draft still holds the
+              // last role: the form read "viewer" and sent "user" (T47 6h.16, rep2).
+              // Marking the option makes what is shown the draft itself.
+              ASSIGNABLE_ROLE_OPTIONS.map(
+                (option) => html`<option
+                  value=${option.value}
+                  ?selected=${option.value === props.drafts.newUserRole}
+                >
+                  ${option.label}
+                </option>`,
+              )
+            }
           </select>
           ${props.drafts.newUserRole === "user" || props.drafts.newUserRole === "viewer"
             ? html`<select

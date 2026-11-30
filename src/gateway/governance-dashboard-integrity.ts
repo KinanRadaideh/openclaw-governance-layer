@@ -6,6 +6,9 @@
 //   *Every signed-in tier witnesses; Administrators and above are shown the
 //   alerts; Root acknowledges them.*
 //
+// T89 added the signing key to the witness exchange, and `integrity/signing-accept`,
+// which is witnessing's own tier for the same reason: it concerns one browser's memory.
+//
 // Why each tier, since the three differ:
 //
 //   - **Witnessing is Viewer.** A receipt carries a number and a fingerprint and
@@ -24,12 +27,18 @@
 // Named `integrity/…` rather than `ledger/…` on purpose: the oversight module
 // answers every GET beginning with `ledger`, and these must not be read by it.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AuditActorInput } from "../governance/admin-audit.js";
+import {
+  ADMIN_ACTIONS,
+  recordAdminAction,
+  type AuditActorInput,
+} from "../governance/admin-audit.js";
 import {
   acknowledgeLedgerAlert,
   AlertAcknowledgementError,
   unacknowledgedLedgerAlerts,
 } from "../governance/ledger-alerts.js";
+import { parseSigningAnchor, witnessLedgerSigning } from "../governance/ledger-signing-witness.js";
+import { ensureLedgerSigning } from "../governance/ledger-signing.js";
 import {
   checkLedgerWitnessReceipt,
   issueLedgerWitnessReceipt,
@@ -80,15 +89,67 @@ export async function handleGovernanceIntegrityRoutes(
     // A receipt that is not even shaped like one is ignored, not refused: it is
     // browser storage, which can hold anything, and an error here would teach
     // the page to stop witnessing.
+    const reporter = `${session.username} (${session.role})`;
     const claim = parseLedgerWitnessReceipt(body.receipt);
-    const checked = claim
-      ? await checkLedgerWitnessReceipt(groupId, claim, `${session.username} (${session.role})`)
-      : undefined;
+    const checked = claim ? await checkLedgerWitnessReceipt(groupId, claim, reporter) : undefined;
+    // T89: the signing key this browser remembers, checked, and what it needs to
+    // check the lineage itself. A failure here costs the browser this visit's
+    // signing check and nothing else: the receipt exchange above is unaffected.
+    const signing = await witnessLedgerSigning(
+      groupId,
+      parseSigningAnchor(body.anchor),
+      reporter,
+    ).catch(() => null);
     sendJson(res, 200, {
       ...(checked ? { status: checked.status } : { status: "none" }),
       ...(checked?.alertSeq !== undefined ? { alertSeq: checked.alertSeq } : {}),
       head: (await issueLedgerWitnessReceipt(groupId)) ?? null,
+      signing,
     });
+    return true;
+  }
+
+  // Viewer and above: this account told its browser to trust a signing history
+  // that does not continue from the key the browser remembered (T89). The
+  // browser's memory is its own and it could simply forget; what this route adds
+  // is the record, so Root can see who accepted a changed history and when.
+  if (route === "integrity/signing-accept" && req.method === "POST") {
+    if (!requireRole(res, session, "viewer")) {
+      return true;
+    }
+    const groupId = requireGroup(res, session);
+    if (!groupId) {
+      return true;
+    }
+    const body = await readJsonObjectBodyOrError(req, res);
+    if (body === undefined) {
+      return true;
+    }
+    const { period, publicKey } = body as { period?: unknown; publicKey?: unknown };
+    if (
+      typeof period !== "number" ||
+      !Number.isInteger(period) ||
+      period < 1 ||
+      typeof publicKey !== "string" ||
+      !/^[0-9a-f]{64}$/.test(publicKey)
+    ) {
+      sendInvalidRequest(
+        res,
+        "period and publicKey (the key this browser remembered) are required",
+      );
+      return true;
+    }
+    const current = await ensureLedgerSigning();
+    await recordAdminAction(groupId, {
+      actor: auditActor(session),
+      action: ADMIN_ACTIONS.ledgerSigningAnchorAccept,
+      subjectId: `signing-key:${period}:${publicKey}`,
+      target:
+        `told their browser to trust this installation's ledger signing history as it is now (period ` +
+        `${current.period}, key ${current.publicKey.slice(0, 16)}), which does not continue from the key that ` +
+        `browser remembered (period ${period}, key ${publicKey.slice(0, 16)})`,
+    });
+    sendJson(res, 200, { ok: true });
     return true;
   }
 

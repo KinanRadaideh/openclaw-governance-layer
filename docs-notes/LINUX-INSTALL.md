@@ -489,6 +489,34 @@ verdict the audited system reports about itself is the shape of the problem
 rather than a solution to it. The dashboard's own verification row prints this
 same command beside its answer.
 
+**The signed history, and the copy to check from another machine (T89).** Once a
+dashboard has been opened, the installation signs how far every ledger had got at
+the end of each signing period (a day; `OPENCLAW_GOVERNANCE_LEDGER_SIGNING_PERIOD_MINUTES`
+changes it), hands over to the next period's key and destroys the old one. The
+script checks those signatures with public keys only and prints
+`signed history: agrees with what N ended periods signed, through entry #…`.
+
+The first run against a directory **remembers** the running signing key and each
+ledger's head, in `~/.openclaw/ledger-verify-anchors.json` or the file named with
+`--anchor`. Every later run requires the signing history to continue from that
+key and each ledger to still hold that head. A signing history rebuilt from
+nothing is consistent with itself, so this memory is what exposes it, and it
+counts only when it is kept somewhere the server's owner cannot edit:
+
+```bash
+# on your own machine, not on the server
+scp -r server:~/.openclaw/governance ./governance-copy
+node scripts/verify-ledger.mjs --dir ./governance-copy --anchor ~/ledger-anchor.json
+```
+
+The dashboard's browsers keep the same kind of memory, but their checking code is
+served by the server being checked; this script is not.
+
+After a restore, a reinstall or a lost signing key the check fails, truthfully.
+When you have established that this is the cause, run once with
+`--accept-signing-history`. `--no-anchor` checks the signatures and remembers
+nothing.
+
 ---
 
 ## 6b. Give it a model: Kimi (Moonshot)
@@ -690,3 +718,10 @@ the developer's Windows machine.
 - **Backups of the governance directory.** The audit ledger's key and checkpoint
   live beside the data they protect; moving one off-host is the residual named
   in `mg/HANDOFF.md` §7 caveat 4, and it is deployment work rather than code.
+  **One rule since T89:** leave `ledger-signing/current.json` out of every backup.
+  It is the running period's private signing key; a backup that holds it gives
+  whoever holds the backup that period's key back. Restoring without it is
+  expected: the Gateway starts a new signing period, writes one integrity alert
+  ("the ledger signing key of period N could not be used"), and Root
+  acknowledges it with the reason. Each browser and the offline checker then
+  asks once whether to trust the history as it now is.

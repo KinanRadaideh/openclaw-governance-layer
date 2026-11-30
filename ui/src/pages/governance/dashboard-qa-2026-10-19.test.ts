@@ -289,6 +289,40 @@ describe("creating an account states the password rule before sending", () => {
   });
 });
 
+describe("the Create account role control shows the role the form will send", () => {
+  it("shows the draft's role, and re-shows it after the options are rebuilt", () => {
+    // Seen live (T47 6h.16): after a create the select read "viewer" while the draft still
+    // held "user", and the next account was created as a User.
+    const host = document.createElement("div");
+    document.body.replaceChildren(host);
+    const draw = (role: AccountDrafts["newUserRole"]) =>
+      render(
+        renderUsersSection({
+          api: () => ({}) as unknown as GovernanceApi,
+          run: async () => {},
+          confirmThen: async () => {},
+          identity: { username: "root", role: "root", assignedAgents: [] },
+          users: [] as GovernanceUserRecord[],
+          administrators: [],
+          busy: false,
+          drafts: { ...emptyAccountDrafts(), newUserRole: role },
+          onDraft: () => {},
+          setPassword: async () => {},
+          reloadUsers: async () => {},
+        }),
+        host,
+      );
+    const shown = () =>
+      (host.querySelector('select[aria-label="New account role"]') as HTMLSelectElement | null)
+        ?.value;
+    draw("user");
+    expect(shown()).toBe("user");
+    draw("viewer");
+    draw("user");
+    expect(shown()).toBe("user");
+  });
+});
+
 describe("Set password stores the password that was typed", () => {
   function context(typed: string, setUserPassword = vi.fn(async () => ({ ok: true }))) {
     const onError = vi.fn();

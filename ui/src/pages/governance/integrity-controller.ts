@@ -9,6 +9,12 @@
 //   - **Alerting.** Administrators and Root are shown every alert Root has not
 //     acknowledged, at the top of the page, and Root acknowledges each one with
 //     the reason.
+//   - **Remembering the signing key (T89).** In the same exchange this browser
+//     hands back the ledger signing key it remembers and checks, itself, that
+//     the signing history the server now shows continues from it
+//     (`signing-anchor.ts`). When it does not, the remembered key is **kept**
+//     and whoever is looking is told on every visit, until they say, on the
+//     record, that the change is expected.
 //
 // A controller of its own, on `ApprovalController`'s pattern, because the page
 // is at its line limit and this subject owns its state, its poll and its effects.
@@ -20,6 +26,9 @@
 // blocked store simply means this browser has nothing to bring back, which is
 // the state every first visit is in anyway. Nothing else on the page depends on it.
 import type { ReactiveController, ReactiveControllerHost } from "lit";
+import { showConfirmDialog } from "../../components/confirm-dialog.ts";
+import { t } from "../../i18n/index.ts";
+import type { GovernanceSigningAnchor, GovernanceSigningWitness } from "./api.ledger.ts";
 import type {
   GovernanceApi,
   GovernanceIdentity,
@@ -28,6 +37,13 @@ import type {
   GovernanceLedgerVerification,
 } from "./api.ts";
 import { canAdminister, isSessionLost } from "./identity.ts";
+import {
+  anchorFrom,
+  checkSigningLineage,
+  readSigningAnchor,
+  writeSigningAnchor,
+  type SigningLineageVerdict,
+} from "./signing-anchor.ts";
 
 /** One key per browser profile and origin; the receipt itself names the organisation. */
 export const WITNESS_STORAGE_KEY = "openclaw.governance.ledgerWitness";
@@ -41,9 +57,26 @@ export type IntegritySlice = {
   acknowledging: ReadonlySet<number>;
   /** The entry number this browser's witness found missing, if it did this sign-in. */
   contradictedSeq: number | null;
+  /** Set while the signing history does not continue from the key this browser remembers (T89). */
+  signingBreak: SigningBreak | null;
+  acceptSigningHistory: () => void;
   setDraft: (seq: number, reason: string) => void;
   acknowledge: (seq: number) => void;
   dismissWitness: () => void;
+};
+
+/** What the notice needs: what was remembered, why the history does not continue, and whether the server recorded it. */
+export type SigningBreak = {
+  rememberedPeriod: number;
+  /** When this browser stored the key, or "" for one stored before that was kept. */
+  seenAt: string;
+  reason: Extract<SigningLineageVerdict, { status: "broken" }>["reason"];
+  /** The period at which the run from the remembered key stops. */
+  period: number;
+  /** The server proved it too, and wrote a sealed alert for Root. */
+  recorded: boolean;
+  accepting: boolean;
+  error?: string;
 };
 
 export type IntegrityHostBridge = {
@@ -83,6 +116,12 @@ export class IntegrityController implements ReactiveController {
   private readonly errors = new Map<number, string>();
   private readonly acknowledging = new Set<number>();
   private contradictedSeq: number | null = null;
+  private signingBreak: SigningBreak | null = null;
+  /** What the break was found between; needed to accept it. */
+  private signingPair: {
+    anchor: GovernanceSigningAnchor;
+    signing: GovernanceSigningWitness;
+  } | null = null;
   /** Whether this sign-in has witnessed yet; once per sign-in is enough. */
   private witnessed = false;
   private reading = false;
@@ -107,6 +146,8 @@ export class IntegrityController implements ReactiveController {
       errors: this.errors,
       acknowledging: this.acknowledging,
       contradictedSeq: this.contradictedSeq,
+      signingBreak: this.signingBreak,
+      acceptSigningHistory: () => void this.acceptSigningHistory(),
       setDraft: (seq, reason) => {
         this.drafts.set(seq, reason);
         this.host.requestUpdate();
@@ -128,6 +169,9 @@ export class IntegrityController implements ReactiveController {
     this.errors.clear();
     this.acknowledging.clear();
     this.contradictedSeq = null;
+    // The remembered key is the browser's, and stays; the next sign-in checks it again.
+    this.signingBreak = null;
+    this.signingPair = null;
     this.witnessed = false;
     this.host.requestUpdate();
   }
@@ -187,11 +231,18 @@ export class IntegrityController implements ReactiveController {
   }
 
   private async witness(generation: number): Promise<void> {
-    const result = await this.bridge.api().witnessLedger(readReceipt());
+    const anchor = readSigningAnchor();
+    const result = await this.bridge.api().witnessLedger(readReceipt(), anchor);
     if (generation !== this.generation) {
       return;
     }
     this.witnessed = true;
+    if (result.signing) {
+      await this.absorbSigning(anchor, result.signing, generation);
+      if (generation !== this.generation) {
+        return;
+      }
+    }
     if (result.status === "contradicted") {
       this.contradictedSeq = readReceipt()?.seq ?? null;
     }
@@ -199,6 +250,90 @@ export class IntegrityController implements ReactiveController {
     // from here on this browser witnesses the ledger as it now stands.
     writeReceipt(result.head);
     this.host.requestUpdate();
+  }
+
+  /**
+   * This browser's own check of the signing history, and what it keeps.
+   *
+   * **A history that does not continue never replaces the remembered key.** That
+   * is what makes the memory an anchor: the notice returns on every visit until
+   * somebody accepts the change deliberately, as a changed SSH host key does.
+   * The server's own verdict is taken too when it proved a contradiction; its
+   * "consistent" is never taken in place of this browser's check.
+   */
+  private async absorbSigning(
+    anchor: GovernanceSigningAnchor | undefined,
+    signing: GovernanceSigningWitness,
+    generation: number,
+  ): Promise<void> {
+    const verdict = await checkSigningLineage(anchor, signing);
+    if (generation !== this.generation) {
+      return;
+    }
+    const recorded = signing.anchor === "contradicted";
+    if (anchor && (verdict.status === "broken" || recorded)) {
+      this.signingPair = { anchor, signing };
+      this.signingBreak = {
+        rememberedPeriod: anchor.period,
+        seenAt: anchor.seenAt,
+        reason: verdict.status === "broken" ? verdict.reason : "different-key",
+        period: verdict.status === "broken" ? verdict.period : anchor.period,
+        recorded,
+        accepting: false,
+      };
+      return;
+    }
+    writeSigningAnchor(anchorFrom(signing));
+  }
+
+  /**
+   * The deliberate act: trust the signing history as it now is.
+   *
+   * Confirmed first, then **recorded before anything is forgotten**: the entry
+   * in the ledger, under this account's name, is what lets Root see who accepted
+   * a changed history. If it cannot be recorded, the remembered key stays.
+   */
+  private async acceptSigningHistory(): Promise<void> {
+    const pair = this.signingPair;
+    if (!pair || !this.signingBreak || this.signingBreak.accepting) {
+      return;
+    }
+    const confirmed = await showConfirmDialog({
+      title: t("governance.integrity.signingAcceptTitle"),
+      message: t("governance.integrity.signingAcceptMessage"),
+      confirmLabel: t("governance.integrity.signingAcceptConfirm"),
+      danger: true,
+    });
+    if (!confirmed || this.signingPair !== pair || !this.signingBreak) {
+      return;
+    }
+    const generation = this.generation;
+    this.signingBreak = { ...this.signingBreak, accepting: true, error: undefined };
+    this.host.requestUpdate();
+    try {
+      await this.bridge.api().acceptSigningHistory(pair.anchor.period, pair.anchor.publicKey);
+      if (generation !== this.generation) {
+        return;
+      }
+      writeSigningAnchor(anchorFrom(pair.signing));
+      this.signingBreak = null;
+      this.signingPair = null;
+    } catch (err) {
+      if (generation !== this.generation) {
+        return;
+      }
+      if (isSessionLost(err)) {
+        this.bridge.onSessionLost();
+      } else if (this.signingBreak) {
+        this.signingBreak = {
+          ...this.signingBreak,
+          accepting: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    } finally {
+      this.host.requestUpdate();
+    }
   }
 
   private async acknowledge(seq: number): Promise<void> {

@@ -41,7 +41,10 @@ import {
   verifyInstallationChain,
   type LedgerViewVerification,
 } from "../governance/installation-ledger-view.js";
+import { verifyLedgerSigning } from "../governance/ledger-signing-verify.js";
+import { rollLedgerSigningIfDue } from "../governance/ledger-signing.js";
 import { projectLedgerForActor } from "../governance/ledger-view.js";
+import { INSTALLATION_LEDGER_GROUP } from "../governance/paths.js";
 import {
   decidePendingDecision,
   listPendingDecisions,
@@ -408,10 +411,17 @@ export async function handleGovernanceOversightRoutes(
       return true;
     }
     const verification: LedgerViewVerification = await verifyLedgerChain(groupId);
+    // T89: what each ended signing period signed, against the ledger as it is.
+    // A period that is due is closed first, so the verdict covers it. Signing is
+    // begun by a dashboard's witness exchange, not here: verifying stays a read
+    // on an installation nobody has signed in to yet.
+    await rollLedgerSigningIfDue();
+    verification.signing = await verifyLedgerSigning(groupId);
     // T97 D5: the installation chain, verified on its own, for the reader who is shown it. A file
     // that cannot be read is that chain's failed verdict, not the response's (finding 456).
     if (await mayReadInstallationLedger(session)) {
       verification.installation = await verifyInstallationChain();
+      verification.installation.signing = await verifyLedgerSigning(INSTALLATION_LEDGER_GROUP);
     }
     sendJson(res, 200, verification);
     return true;

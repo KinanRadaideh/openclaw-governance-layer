@@ -95,7 +95,7 @@ describe("the browser as a witness", () => {
   it("keeps the head it is shown, and brings it back on the next sign-in", async () => {
     const page = harness();
     await page.controller.refresh();
-    expect(page.witnessLedger).toHaveBeenCalledWith(undefined);
+    expect(page.witnessLedger).toHaveBeenCalledWith(undefined, undefined);
     expect(JSON.parse(window.localStorage.getItem(WITNESS_STORAGE_KEY) ?? "null")).toEqual(HEAD);
 
     // Once per sign-in, not on every refresh.
@@ -104,7 +104,7 @@ describe("the browser as a witness", () => {
 
     page.signOutAndIn();
     await page.controller.refresh();
-    expect(page.witnessLedger).toHaveBeenLastCalledWith(HEAD);
+    expect(page.witnessLedger).toHaveBeenLastCalledWith(HEAD, undefined);
   });
 
   it("tells whoever is looking when the ledger no longer holds what this browser saw", async () => {
@@ -132,7 +132,7 @@ describe("the browser as a witness", () => {
       throw new Error("blocked");
     });
     await page.controller.refresh();
-    expect(page.witnessLedger).toHaveBeenCalledWith(undefined);
+    expect(page.witnessLedger).toHaveBeenCalledWith(undefined, undefined);
     page.draw();
     expect(page.host.querySelector("#governance-integrity-alerts")).not.toBeNull();
   });

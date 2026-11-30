@@ -480,10 +480,19 @@ export class GovernanceApi {
   /** Hands back the receipt this browser kept, and takes the current head's (T73). */
   witnessLedger(
     receipt: Ledger.GovernanceLedgerReceipt | undefined,
+    anchor?: Ledger.GovernanceSigningAnchor,
   ): Promise<Ledger.GovernanceWitnessResult> {
     return this.request<Ledger.GovernanceWitnessResult>("integrity/witness", {
       method: "POST",
-      body: receipt ? { receipt } : {},
+      body: { ...(receipt ? { receipt } : {}), ...(anchor ? { anchor } : {}) },
+    });
+  }
+
+  /** Records that this account told its browser to trust a changed signing history (T89). */
+  acceptSigningHistory(period: number, publicKey: string): Promise<{ ok: true }> {
+    return this.request<{ ok: true }>("integrity/signing-accept", {
+      method: "POST",
+      body: { period, publicKey },
     });
   }
 

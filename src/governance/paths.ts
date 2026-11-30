@@ -247,6 +247,29 @@ export function ledgerCheckpointFilePath(): string {
   return join(governanceHomeDir(), "ledger-checkpoint.json");
 }
 
+/**
+ * The ledger's signing keys and their public history (T89, see ledger-signing.ts).
+ *
+ * Installation-wide for the reason the ledger key is: one lineage, stated once,
+ * which every browser of every organisation remembers and checks.
+ */
+export function ledgerSigningDir(): string {
+  return join(governanceHomeDir(), "ledger-signing");
+}
+
+/**
+ * One group's signed statements of how far its ledger had got at the end of each
+ * signing period (T89).
+ *
+ * Named under the ledger's own file name on purpose: an organisation's deletion
+ * keeps every file beginning `audit-ledger.jsonl` (`organisation-deletion.ts`),
+ * and these statements are evidence about that trail. The suffix is not a number,
+ * so the ledger never reads it as an archived segment.
+ */
+export function ledgerSignedHeadsFilePath(groupId: string): string {
+  return `${ledgerFilePath(groupId)}.signed-heads`;
+}
+
 export function ruleRequestsFilePath(groupId: string): string {
   return join(groupDir(groupId), "rule-requests.json");
 }

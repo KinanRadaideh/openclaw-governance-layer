@@ -48,6 +48,7 @@ import type {
   GovernanceDeploymentStatus,
   GovernanceLedgerEntry,
   GovernanceLedgerVerification,
+  GovernanceSigningVerification,
   GovernanceSystemStatus,
 } from "../api.ts";
 import { describeLedgerEntry, filterLedger, type LedgerFilter } from "../ledger-filter.ts";
@@ -218,6 +219,14 @@ function verdictLabel(verification: GovernanceLedgerVerification): string {
 
 /** Both verdicts for the live region; the installation chain's only when Root was sent it (T97). */
 function spokenVerdict(verification: GovernanceLedgerVerification): string {
+  const chains = spokenChainVerdict(verification);
+  // T89: the signed-history verdict is read out with the chain's, not left to be found.
+  return verification.signing?.established
+    ? `${chains}. ${t("governance.ledger.signedHistory")}: ${signingLabel(verification.signing)}`
+    : chains;
+}
+
+function spokenChainVerdict(verification: GovernanceLedgerVerification): string {
   return verification.installation
     ? `${verdictLabel(verification)}. ${t("governance.ledger.installationIntegrity")}: ${verdictLabel(verification.installation)}`
     : verdictLabel(verification);
@@ -258,6 +267,96 @@ function renderInstallationVerification(
     control: renderSettingsStatus({
       kind: verification.ok && !verification.alerts?.length ? "ok" : "warn",
       label: verdictLabel(verification),
+    }),
+  });
+}
+
+/** What the signed-history row's status says in a word or two (T89). */
+function signingLabel(signing: GovernanceSigningVerification): string {
+  if (!signing.ok) {
+    return t("governance.ledger.signedDisagrees");
+  }
+  if (signing.breaks.length > 0) {
+    return t("governance.ledger.signedAgreesSinceBreaks", { count: String(signing.breaks.length) });
+  }
+  return signing.periodsChecked === 0
+    ? t("governance.ledger.signedNothingYet")
+    : `${t("governance.ledger.signedAgrees")} (${signing.periodsChecked})`;
+}
+
+/** The facts the signed-history check established, as one sentence. */
+function signingEvidence(signing: GovernanceSigningVerification): string {
+  const period = String(signing.currentPeriod ?? "");
+  if (signing.periodsChecked === 0) {
+    return t("governance.ledger.signedHistoryNone", {
+      period,
+      time: signing.currentStartedAt ? new Date(signing.currentStartedAt).toLocaleString() : "",
+    });
+  }
+  return signing.signedThroughSeq === undefined
+    ? t("governance.ledger.signedHistoryEvidenceEmpty", {
+        count: String(signing.periodsChecked),
+        period,
+      })
+    : t("governance.ledger.signedHistoryEvidence", {
+        count: String(signing.periodsChecked),
+        seq: String(signing.signedThroughSeq),
+        period,
+      });
+}
+
+/**
+ * The ledger against what each ended signing period signed (T89): a second
+ * verdict beside the chain's, because it answers a question the chain's cannot.
+ * A chain resealed with the ledger's own key verifies; it does not match this.
+ */
+function renderSigningVerification(
+  signing: GovernanceSigningVerification | undefined,
+  titleKey: string,
+): TemplateResult | typeof nothing {
+  if (!signing?.established) {
+    return nothing;
+  }
+  return renderSettingsRow({
+    title: t(titleKey),
+    description: html`${t("governance.ledger.signedHistoryHow")}
+      ${
+        // Only beside a verdict it agrees with: "Agrees with what 2 ended periods
+        // signed" under a "Does not agree" badge read as the row contradicting
+        // itself (found live, 2026-11-12). The problems below are the failed
+        // verdict's evidence.
+        signing.ok
+          ? html`<span style="display:block;margin-top:0.35rem">${signingEvidence(signing)}</span>`
+          : nothing
+      }
+      ${signing.breaks.length > 0
+        ? html`<span style="display:block;margin-top:0.35rem"
+            >${t("governance.ledger.signedHistoryBreaks", {
+              periods: signing.breaks.join(", "),
+            })}</span
+          >`
+        : nothing}
+      ${signing.problems.length > 0
+        ? html`<ul style="margin:0.35rem 0 0;padding-left:1.1rem">
+            ${signing.problems.map(
+              (problem) => html`<li style="overflow-wrap:anywhere">${problem}</li>`,
+            )}
+          </ul>`
+        : nothing}
+      <span style="display:block;margin-top:0.35rem"
+        >${t("governance.ledger.signedHistoryRecheck", {
+          command: "node scripts/verify-ledger.mjs",
+        })}</span
+      >`,
+    stacked: true,
+    control: renderSettingsStatus({
+      kind:
+        signing.ok && signing.breaks.length === 0 && signing.periodsChecked > 0
+          ? "ok"
+          : signing.ok && signing.breaks.length === 0
+            ? "muted"
+            : "warn",
+      label: signingLabel(signing),
     }),
   });
 }
@@ -457,7 +556,12 @@ export function renderLedgerSection(props: LedgerPanelProps): TemplateResult {
             }),
           })
         : nothing,
+      renderSigningVerification(verification?.signing, "governance.ledger.signedHistory"),
       renderInstallationVerification(verification?.installation),
+      renderSigningVerification(
+        verification?.installation?.signing,
+        "governance.ledger.installationSignedHistory",
+      ),
       // Above the rows, not below them: it says what the rows are, and a
       // reader who stops at the bottom of a fifty-row list has already drawn
       // their conclusion by the time a footer could correct it.

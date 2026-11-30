@@ -14,6 +14,7 @@ import {
   type LedgerEntry,
   type LedgerVerification,
 } from "./audit-ledger.js";
+import type { LedgerSigningVerification } from "./ledger-signing-verify.js";
 import { INSTALLATION_LEDGER_GROUP } from "./paths.js";
 import type { GovernanceRole } from "./roles.js";
 import { listUsers } from "./user-store.js";
@@ -25,7 +26,11 @@ export const INSTALLATION_LEDGER_SCOPE = "installation";
 export type LedgerViewEntry = LedgerEntry & { ledgerScope?: typeof INSTALLATION_LEDGER_SCOPE };
 
 /** What `ledger/verify` returns: the organisation's result, and Root's second chain (D5). */
-export type LedgerViewVerification = LedgerVerification & { installation?: LedgerVerification };
+export type LedgerViewVerification = LedgerVerification & {
+  /** T89: the ledger against what each ended signing period signed. */
+  signing?: LedgerSigningVerification;
+  installation?: LedgerVerification & { signing?: LedgerSigningVerification };
+};
 
 /**
  * The installation's organisation: the one `groupId` its accounts belong to, or `undefined`
