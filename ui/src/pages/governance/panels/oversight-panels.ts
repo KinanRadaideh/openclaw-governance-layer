@@ -52,6 +52,7 @@ import type {
   GovernanceSystemStatus,
 } from "../api.ts";
 import { describeLedgerEntry, filterLedger, type LedgerFilter } from "../ledger-filter.ts";
+import { pluralizeCounts } from "../plural.ts";
 
 export type LedgerPanelProps = {
   ledger: readonly GovernanceLedgerEntry[];
@@ -205,7 +206,7 @@ function renderWholeSubject(entry: GovernanceLedgerEntry): TemplateResult | type
 function verdictLabel(verification: GovernanceLedgerVerification): string {
   if (verification.ok) {
     return verification.alerts?.length
-      ? `${t("governance.ledger.intactWithAlerts", { count: String(verification.alerts.length) })} (${verification.entriesChecked})`
+      ? `${pluralizeCounts(t("governance.ledger.intactWithAlerts", { count: String(verification.alerts.length) }))} (${verification.entriesChecked})`
       : `${t("governance.ledger.intact")} (${verification.entriesChecked})`;
   }
   // No sequence number when the failure is not tied to one entry. An unparseable line,
@@ -277,7 +278,9 @@ function signingLabel(signing: GovernanceSigningVerification): string {
     return t("governance.ledger.signedDisagrees");
   }
   if (signing.breaks.length > 0) {
-    return t("governance.ledger.signedAgreesSinceBreaks", { count: String(signing.breaks.length) });
+    return pluralizeCounts(
+      t("governance.ledger.signedAgreesSinceBreaks", { count: String(signing.breaks.length) }),
+    );
   }
   return signing.periodsChecked === 0
     ? t("governance.ledger.signedNothingYet")
@@ -294,15 +297,19 @@ function signingEvidence(signing: GovernanceSigningVerification): string {
     });
   }
   return signing.signedThroughSeq === undefined
-    ? t("governance.ledger.signedHistoryEvidenceEmpty", {
-        count: String(signing.periodsChecked),
-        period,
-      })
-    : t("governance.ledger.signedHistoryEvidence", {
-        count: String(signing.periodsChecked),
-        seq: String(signing.signedThroughSeq),
-        period,
-      });
+    ? pluralizeCounts(
+        t("governance.ledger.signedHistoryEvidenceEmpty", {
+          count: String(signing.periodsChecked),
+          period,
+        }),
+      )
+    : pluralizeCounts(
+        t("governance.ledger.signedHistoryEvidence", {
+          count: String(signing.periodsChecked),
+          seq: String(signing.signedThroughSeq),
+          period,
+        }),
+      );
 }
 
 /**
@@ -377,6 +384,9 @@ function renderInstallationMark(entry: GovernanceLedgerEntry): TemplateResult | 
       >`
     : nothing;
 }
+
+/** The placeholder the server puts in place of a resource a Viewer may not read. */
+export const REDACTED_FOR_VIEWER = "[redacted for viewer role]";
 
 export function renderLedgerSection(props: LedgerPanelProps): TemplateResult {
   const { verification, ledger, ledgerFilter, busy, onFilter, onVerify } = props;
@@ -617,6 +627,13 @@ export function renderLedgerSection(props: LedgerPanelProps): TemplateResult {
       // in-place `reverse()` is no longer needed, and `visibleLedger` is
       // derived from the page's `ledger` state, so reversing it in place would have
       // reordered the state behind every other reader of that array.
+      // T47 4.3: a Viewer's entries read "[redacted for viewer role]" with nothing saying why.
+      newestFirst.some((entry) => entry.resource === REDACTED_FOR_VIEWER)
+        ? renderSettingsRow({
+            title: t("governance.ledger.redactedTitle"),
+            description: t("governance.ledger.redactedHint"),
+          })
+        : nothing,
       ...newestFirst.slice(0, LEDGER_ROWS).map(renderEntry),
       // **The rest of what was loaded, one click away** (2026-10-03). The page fetched
       // 200 entries and drew 50, with no way to see the other 150. A `<details>` keeps

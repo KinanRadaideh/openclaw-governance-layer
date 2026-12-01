@@ -88,6 +88,17 @@ function clearSessionCookie(res: ServerResponse): void {
   res.setHeader("Set-Cookie", `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`);
 }
 
+/**
+ * The governance session token a request carries, unverified.
+ *
+ * For OpenClaw's own Chat page (2026-12-01): its WebSocket upgrade carries this cookie, since
+ * the page and the dashboard share an origin, and the Gateway keeps the token with the
+ * connection so each chat request can be checked against the account that is signed in now.
+ */
+export function readGovernanceSessionToken(req: IncomingMessage): string | undefined {
+  return readCookie(req, SESSION_COOKIE_NAME);
+}
+
 /** Resolves the caller's governance session from the request cookie, if any and still valid. */
 export async function resolveGovernanceSession(
   req: IncomingMessage,

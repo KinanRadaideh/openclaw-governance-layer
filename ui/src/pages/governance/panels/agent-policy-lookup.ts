@@ -67,12 +67,17 @@ export function renderRuleTargets(
       >${t("governance.policy.bindsOne", { agent: targets.agentIds[0] ?? "?" })}</span
     >`;
   }
+  // A narrowed reader with none of their own agents in the list is told that, not that no
+  // agents are known: the installation may hold many (T47 4.2).
+  const noneOfYours = targets.agentIds.length === 0 && targets.scopedToAssignment;
   return html`<span class="governance-rule__targets">
     ${t("governance.policy.bindsAll")}
     ${targets.agentIds.length > 0
       ? t("governance.policy.bindsKnown", { agents: targets.agentIds.join(", ") })
-      : t("governance.policy.bindsNoneKnown")}
-    ${targets.scopedToAssignment ? t("governance.policy.bindsScoped") : ""}
+      : noneOfYours
+        ? t("governance.policy.bindsNoneAssigned")
+        : t("governance.policy.bindsNoneKnown")}
+    ${targets.scopedToAssignment && !noneOfYours ? t("governance.policy.bindsScoped") : ""}
   </span>`;
 }
 

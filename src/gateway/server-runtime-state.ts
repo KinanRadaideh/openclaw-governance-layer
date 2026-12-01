@@ -24,6 +24,7 @@ import {
   installGovernanceActiveSessions,
   installGovernanceAgentTerminator,
 } from "./governance-agent-termination.js";
+import { canReceiveGovernedChatEvent } from "./governance-chat-gate.js";
 import { installGovernanceHostAgentDeleter } from "./governance-host-agent-deletion.js";
 import type { HooksConfigResolved } from "./hooks.js";
 import type { AuthorizedGatewayHttpRequest } from "./http-auth-utils.js";
@@ -180,6 +181,8 @@ export async function createGatewayRuntimeState(params: {
     clients,
     sessionMessageSubscribers,
     canReceiveSessionEvent: (client, sessionKeys, agentId, event, payload) =>
+      // OpenClaw's Chat page: a governance account's conversations are its own (2026-12-01).
+      canReceiveGovernedChatEvent(client, sessionKeys) &&
       canReceiveSessionEvent({
         cfg: loadRuntimeConfig(),
         client,

@@ -67,7 +67,11 @@ import { currentRuleTitle, earlierRuleTitle } from "./grant-title.ts";
 import { renderAgentAskRow, renderObserveAgentRow } from "./policy-agent-overrides.ts";
 import { renderAgentTimeoutOverrides, renderAgentTimeoutRow } from "./policy-agent-timeout.ts";
 import type { PolicyDrafts } from "./policy-drafts.ts";
-import { renderPolicyReadingNotes } from "./policy-reading-notes.ts";
+import {
+  adminOnly,
+  renderAuthoringWithheldNote,
+  renderPolicyReadingNotes,
+} from "./policy-reading-notes.ts";
 import { renderRootPolicySettings } from "./policy-root-settings.ts";
 import {
   addRuleAfterCheck,
@@ -409,7 +413,7 @@ export function renderPolicySection(props: PolicyPanelProps): TemplateResult {
   return renderSettingsSection({ title: t("governance.policy.title") }, [
     renderSettingsRow({
       title: t("governance.policy.mode"),
-      description: t("governance.policy.modeHint"),
+      description: adminOnly(t("governance.policy.modeHint"), props.canAdminister),
       stacked: true,
       control: renderSettingsSegmented({
         value: policy.mode,
@@ -429,7 +433,7 @@ export function renderPolicySection(props: PolicyPanelProps): TemplateResult {
     }),
     renderSettingsRow({
       title: t("governance.policy.ask"),
-      description: t("governance.policy.askHint"),
+      description: adminOnly(t("governance.policy.askHint"), props.canAdminister),
       stacked: true,
       control: renderSettingsSegmented({
         value: policy.ask,
@@ -742,6 +746,7 @@ export function renderPolicySection(props: PolicyPanelProps): TemplateResult {
             description: t("governance.policy.noMatchingRulesHint"),
           })
         : nothing,
+    renderAuthoringWithheldNote(props.identity),
     canEditRules && !hasRuleTarget
       ? renderSettingsRow({
           title: t("governance.policy.addRule"),

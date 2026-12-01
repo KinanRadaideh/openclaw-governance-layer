@@ -528,3 +528,33 @@ openclaw-governance-page .governance-conversation {
 .governance-page .settings-row__control input.governance-request-note {
   min-width: min(100%, 36ch);
 }
+
+/* T47 2.2.10, 6.1: an agent's reply drawn as Markdown (`conversation-text.ts`), spaced the way
+   OpenClaw's Chat page spaces it (`chat/text.css`): no outer margins, a small gap between blocks,
+   and code that scrolls inside its box rather than widening the card. */
+.governance-reply-markdown,
+.governance-turn-ended {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.governance-turn-ended > div {
+  margin-top: 0.5rem;
+}
+
+.governance-reply-markdown :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4) {
+  margin: 0;
+}
+
+.governance-reply-markdown > * + * {
+  margin-top: 0.6em;
+}
+
+.governance-reply-markdown :where(ul, ol) {
+  padding-left: 1.4em;
+}
+
+.governance-reply-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+}

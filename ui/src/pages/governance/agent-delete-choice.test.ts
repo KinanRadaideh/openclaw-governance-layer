@@ -147,7 +147,7 @@ describe("deleting an agent", () => {
     expect(view.deprovisionAgent).toHaveBeenCalledWith("agent-a", true, "full");
     expect(view.onDraft).toHaveBeenCalledWith(
       expect.objectContaining({
-        rowNotice: expect.stringContaining("2 folder(s) moved to .Trash"),
+        rowNotice: expect.stringContaining("2 folders moved to .Trash"),
         // T47: the "Created ..." notice does not outlive the agent it announced.
         provisionNotice: "",
       }),
@@ -366,7 +366,7 @@ describe("what the page says afterwards", () => {
         approvalSettings: false,
       }),
     ).toBe(
-      "This name belonged to a deleted agent, and the new agent has what that agent left on the server: files in its working folder, 2 scheduled task(s).",
+      "This name belonged to a deleted agent, and the new agent has what that agent left on the server: files in its working folder, 2 scheduled tasks.",
     );
     expect(leftoversClause(undefined)).toBeUndefined();
   });

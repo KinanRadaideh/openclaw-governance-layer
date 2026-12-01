@@ -32,6 +32,7 @@
 import { nothing, type TemplateResult } from "lit";
 import { renderSettingsRow } from "../../../components/settings-ui.ts";
 import { t } from "../../../i18n/index.ts";
+import type { GovernanceIdentity } from "../api.ts";
 
 /**
  * The reading notes, in the order the questions occur to a reader.
@@ -82,4 +83,21 @@ export function renderPolicyReadingNotes(isRoot: boolean): Array<TemplateResult 
         })
       : nothing,
   ];
+}
+
+/** A switch's explanation, and for a reader who cannot change it, who can (T47 4.2, 3.4.7). */
+export function adminOnly(hint: string, canAdminister: boolean): string {
+  return canAdminister ? hint : `${hint} ${t("governance.policy.adminOnlyHint")}`;
+}
+
+/** Where the rule forms would be, for a User whose rule editing Root withheld (T47 5.3). */
+export function renderAuthoringWithheldNote(
+  identity: GovernanceIdentity | null,
+): TemplateResult | typeof nothing {
+  return identity?.role === "user" && identity.canAuthorPolicy === false
+    ? renderSettingsRow({
+        title: t("governance.policy.addRule"),
+        description: t("governance.policy.authoringWithheldHint"),
+      })
+    : nothing;
 }

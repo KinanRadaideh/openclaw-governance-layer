@@ -36,6 +36,12 @@ export async function sendGatewayHello(
   context: GatewayConnectPhaseContext,
   state: DeviceAuthorizedGatewayConnect,
   pluginSurfaceUrls: Record<string, string>,
+  /** OpenClaw's Chat page, signed in to governance: the account's own conversation as main. */
+  governedSessionDefaults?: {
+    defaultAgentId: string;
+    mainKey: string;
+    mainSessionKey: string;
+  },
 ): Promise<void> {
   const {
     connId,
@@ -75,6 +81,9 @@ export async function sendGatewayHello(
   const snapshot = buildGatewaySnapshot({
     includeSensitive: scopes.includes(ADMIN_SCOPE),
   });
+  if (governedSessionDefaults) {
+    snapshot.sessionDefaults = { ...snapshot.sessionDefaults, ...governedSessionDefaults };
+  }
   const cachedHealth = getHealthCache();
   if (cachedHealth) {
     snapshot.health = cachedHealth;

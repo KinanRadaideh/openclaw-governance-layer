@@ -162,9 +162,31 @@ describe("waiting approvals on the governance page", () => {
     expect(notices[0]?.message).toContain("Governance: unlisted path");
     expect(notices[0]?.message).toContain("not used");
 
+    // T47 6g.6c: says which cause, where the page can know it. The card had not expired.
+    expect(notices[0]?.message).toContain("someone else answered it first, or it was cancelled");
+    expect(notices[0]?.message).not.toContain("expired");
+
     page.controller.slice().dismissNotice(notices[0]!.id);
     await page.controller.refresh();
     expect(page.controller.slice().notices).toEqual([]);
+  });
+
+  it("says the question had expired when the answer arrived after its card's expiry (T47 6g.6c)", async () => {
+    const page = harness();
+    await page.controller.refresh();
+    page.decide.mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 120_000);
+      throw new GovernanceApiError("That approval is no longer waiting.", 404);
+    });
+    page.controller.slice().decide("plugin:1", "allow-once");
+    try {
+      await vi.waitFor(() => expect(page.controller.slice().notices).toHaveLength(1));
+      expect(page.controller.slice().notices[0]?.message).toContain(
+        "the question had expired before your answer arrived",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Finding 427 (live, 2026-10-11): the page re-reads approvals every two seconds, so a read

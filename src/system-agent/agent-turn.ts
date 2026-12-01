@@ -7,6 +7,7 @@ import { normalizeCliModel } from "../agents/cli-runner/helpers.js";
 import { SessionManager } from "../agents/sessions/index.js";
 import { resolveStateDir } from "../config/paths.js";
 import type { CliSessionBinding } from "../config/sessions.js";
+import { recordHostPrompt } from "../governance/host-prompt-audit.js";
 import { buildAgentMainSessionKey } from "../routing/session-key.js";
 import { SYSTEM_AGENT_ID } from "./agent-id.js";
 import { SYSTEM_AGENT_SYSTEM_PROMPT } from "./assistant-prompts.js";
@@ -342,6 +343,20 @@ async function runSystemAgentTurnWithDeps(
     proposalRef: params.session.proposalRef,
     directiveRef,
   };
+  // **A person's message to OpenClaw itself is a prompt the governance ledger records (T47
+  // 6g.21c).** Settings, Ask OpenClaw runs an agent with the `openclaw` tool, and its turns were
+  // the one door with no entry: every other prompt from outside the dashboard is recorded by
+  // `recordHostPrompt` (finding 418). The system agent is not registered with governance, so the
+  // entry lands in the installation ledger, which Root reads. Before the run and outside the
+  // `try`, as the other doors do: a ledger that cannot record the turn stops it, and that failure
+  // is not an inference failure, so it is not reported as one.
+  await recordHostPrompt({
+    agentId: SYSTEM_AGENT_ID,
+    message: params.input,
+    channel: "Ask OpenClaw",
+    runId,
+    sessionKey: shared.sessionKey,
+  });
   try {
     let result: EmbeddedRunResult;
     if (plan.runner === "cli") {

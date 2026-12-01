@@ -54,3 +54,16 @@ export function canonicalAccountName(username: string): string {
 export function isSafeAccountKey(canonical: string): boolean {
   return canonical !== "__proto__" && canonical !== "constructor" && canonical !== "prototype";
 }
+
+/** An account name as a session-key segment: folded, lower case, colons and the like escaped. */
+export function encodeAccountSegment(username: string): string {
+  return Array.from(canonicalAccountName(username))
+    .map((char) =>
+      /[a-z0-9_-]/.test(char)
+        ? char
+        : [...new TextEncoder().encode(char)]
+            .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
+            .join(""),
+    )
+    .join("");
+}

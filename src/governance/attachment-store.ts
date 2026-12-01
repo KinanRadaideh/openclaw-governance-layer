@@ -517,6 +517,21 @@ export async function readAttachmentMetadata(
   return (await readIndex(groupId)).attachments.find((entry) => entry.sha256 === sha256);
 }
 
+/**
+ * The bytes of one stored attachment, to hand to the agent with the prompt that names it
+ * (T47 3.2.3). Read by the governance process, not by the agent: the store stays under the
+ * self-protecting core denial, and what the agent receives is the copy the run is given.
+ *
+ * Only a content hash is accepted, so no caller string becomes a path component; the
+ * caller has already checked the hash is the sender's own upload.
+ */
+export async function readAttachmentBytes(groupId: string, sha256: string): Promise<Buffer> {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error("an attachment is named by its SHA-256 hash");
+  }
+  return readFile(join(attachmentsDir(groupId), sha256));
+}
+
 export type AttachmentStoreStats = {
   count: number;
   totalBytes: number;

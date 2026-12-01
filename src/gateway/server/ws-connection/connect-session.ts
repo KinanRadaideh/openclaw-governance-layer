@@ -32,6 +32,8 @@ import {
 } from "../../../utils/message-channel.js";
 import { resolveRuntimeServiceVersion } from "../../../version.js";
 import { verifyAgentRuntimeIdentityToken } from "../../agent-runtime-identity-token.js";
+import { isGovernedChatClient, resolveGovernedChatAccount } from "../../governance-chat-gate.js";
+import { readGovernanceSessionToken } from "../../governance-dashboard-auth.js";
 import { APPROVALS_SCOPE } from "../../method-scopes.js";
 import { serializeEventPayload } from "../../node-registry.js";
 import { isOperatorApprovalRuntimeToken } from "../../operator-approval-runtime-token.js";
@@ -308,6 +310,18 @@ export async function attachAuthenticatedGatewayConnect(
     );
   }
   clearHandshakeTimer();
+  // Kept only for browser connections: the sign-in decides which agents OpenClaw's Chat page
+  // may reach (2026-12-01). Verified per request, never trusted from here.
+  const governanceSessionToken = isGovernedChatClient(connectParams.client)
+    ? readGovernanceSessionToken(context.handler.upgradeReq)
+    : undefined;
+  // The account behind it, for this connection's live events and the Chat page's own
+  // conversation as its default. A failed lookup only means no events until the first request.
+  const governedChat = governanceSessionToken
+    ? await resolveGovernedChatAccount(governanceSessionToken, getRuntimeConfig()).catch(
+        () => undefined,
+      )
+    : undefined;
   const nextClient: GatewayWsClient = {
     socket,
     connect: state.controlUiDeviceAuthMigrationPending
@@ -331,6 +345,10 @@ export async function attachAuthenticatedGatewayConnect(
     ...(authenticatedUserIsTailscaleProvider ? { authenticatedUserIsTailscaleProvider: true } : {}),
     ...(authenticatedUserProfile ? { authenticatedUserProfile } : {}),
     clientIp: reportedClientIp,
+    ...(governanceSessionToken ? { governanceSessionToken } : {}),
+    ...(governedChat
+      ? { governanceChatAccount: { segment: governedChat.segment, role: governedChat.role } }
+      : {}),
     ...(internal ? { internal } : {}),
     ...(Object.keys(pluginSurfaceUrls).length > 0 ? { pluginSurfaceUrls } : {}),
     ...(Object.keys(pluginNodeCapabilitySurfaces).length > 0
@@ -580,7 +598,7 @@ export async function attachAuthenticatedGatewayConnect(
     );
   }
 
-  await sendGatewayHello(context, state, pluginSurfaceUrls);
+  await sendGatewayHello(context, state, pluginSurfaceUrls, governedChat?.sessionDefaults);
 
   const tailscaleProfilePic = authResult.tailscaleIdentity?.profilePic;
   const tailscaleProfileId = authenticatedUserProfile?.profileId;

@@ -246,7 +246,7 @@ describe("a verification with alerts in the chain", () => {
       }),
       host,
     );
-    expect(host.textContent).toContain("Intact since 1 integrity alert(s) (7)");
+    expect(host.textContent).toContain("Intact since 1 integrity alert (7)");
     // And drawn as a caution, not as the green "ok" an intact chain gets.
     const status = [...host.querySelectorAll(".settings-status")].find((node) =>
       node.textContent?.includes("Intact since"),

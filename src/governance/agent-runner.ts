@@ -47,6 +47,14 @@ export type AgentRunRequest = {
    * was the run winding down and how much was that bookkeeping (T47, 2026-11-27).
    */
   onRunEnded?: () => void;
+  /**
+   * Files sent with the prompt (T14), as OpenClaw's own chat sends them: content in
+   * base64, the sniffed type, and the uploader's name for the file. The runner hands
+   * them to the host's attachment parser, so they reach the agent the way an
+   * attachment in OpenClaw's chat does (T47 3.2.3: before this they were recorded and
+   * never delivered). Plain data, so this module needs nothing from the host.
+   */
+  files?: readonly { content: string; mimeType: string; fileName: string }[];
 };
 
 export type AgentRunResult = {

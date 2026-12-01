@@ -417,3 +417,42 @@ describe("the recorder is wired into the funnel every turn passes through", () =
     );
   });
 });
+
+describe("a prompt from OpenClaw's Chat page by a signed-in account (2026-12-01)", () => {
+  it("is recorded under that account and tier, without 'no governance account'", async () => {
+    const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
+    resetChatAccountRuns();
+    noteChatAccountRun("run-chat-1", { name: "UserTest", role: "user" });
+
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "say hello",
+      channel: "webchat",
+      runId: "run-chat-1",
+    });
+
+    const entry = (await promptEntries())[0];
+    expect(entry?.actor).toBe("UserTest");
+    expect(entry?.actorRole).toBe("user");
+    expect(entry?.resource).toContain("prompt via webchat: say hello");
+    expect(entry?.resource).not.toContain("no governance account");
+  });
+
+  it("keeps the host-prompt label for a run nobody signed in for, and for a background prompt", async () => {
+    const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
+    resetChatAccountRuns();
+    noteChatAccountRun("run-heartbeat", { name: "UserTest", role: "user" });
+
+    await recordHostPrompt({ agentId: AGENT, message: "hi", channel: "webchat", runId: "run-x" });
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "heartbeat check",
+      channel: "webchat",
+      runId: "run-heartbeat",
+      origin: { kind: "background", source: { type: "heartbeat" } },
+    });
+
+    const entries = await promptEntries();
+    expect(entries.map((entry) => entry.actor)).toEqual([HOST_PROMPT_ACTOR, HOST_PROMPT_ACTOR]);
+  });
+});

@@ -1,13 +1,3 @@
-// Dashboard user accounts: id, username, hashed password, and one governance
-// role. Stored as a small JSON file (consistent with how OpenClaw's own
-// exec-approvals config started life before moving to SQLite, per
-// src/infra/exec-approvals-config.ts). A JSON file is simple, human-auditable,
-// and appropriate at the account volumes a single-operator deployment has;
-// migrating to the state SQLite database is a documented option if that
-// changes, not a correctness requirement today.
-//
-// Its file primitives live in `account-file.ts` and its credential half (signing in, setting a
-// password) in `account-credentials.ts`, both re-exported here (T77, 2026-10-10).
 import {
   authorityOf,
   commitAuthorityChanges,
@@ -34,6 +24,17 @@ import { forgetLoginThrottle } from "./login-throttle.js";
 import { hashPassword } from "./password.js";
 import { INSTALLATION_LEDGER_GROUP } from "./paths.js";
 import { usersFilePath } from "./paths.js";
+// Dashboard user accounts: id, username, hashed password, and one governance
+// role. Stored as a small JSON file (consistent with how OpenClaw's own
+// exec-approvals config started life before moving to SQLite, per
+// src/infra/exec-approvals-config.ts). A JSON file is simple, human-auditable,
+// and appropriate at the account volumes a single-operator deployment has;
+// migrating to the state SQLite database is a documented option if that
+// changes, not a correctness requirement today.
+//
+// Its file primitives live in `account-file.ts` and its credential half (signing in, setting a
+// password) in `account-credentials.ts`, both re-exported here (T77, 2026-10-10).
+import { pluralizeCounts } from "./plural.js";
 import type { GovernanceRole } from "./roles.js";
 import { revokeSessionsForUser, revokeSessionsForUsers } from "./session-tokens.js";
 
@@ -432,7 +433,9 @@ export class DuplicateRootError extends Error {
 export class ManagedAccountsRemainError extends Error {
   constructor(action: "delete" | "demote", managerName: string, managed: readonly string[]) {
     super(
-      `Cannot ${action} ${managerName}: ${managed.length} account(s) answer to them, ` +
+      pluralizeCounts(
+        `Cannot ${action} ${managerName}: ${managed.length} account(s) are still assigned to them, `,
+      ) +
         `${managed.join(", ")}. Assign those accounts to another Administrator first, ` +
         `or remove them. An account that answers to nobody is the state this refuses to create.`,
     );

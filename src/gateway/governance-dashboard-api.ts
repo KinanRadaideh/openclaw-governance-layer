@@ -41,7 +41,7 @@ import {
   POSTURE_OFF_REFUSED,
 } from "../governance/policy-store.js";
 import { isGovernanceMode, isResourceKind } from "../governance/policy-types.js";
-import { roleAtLeast, type GovernanceRole } from "../governance/roles.js";
+import { roleAtLeast, tierRefusalMessage, type GovernanceRole } from "../governance/roles.js";
 import { detectRuleConflicts } from "../governance/rule-conflicts.js";
 import {
   describeRuleRisks,
@@ -118,7 +118,7 @@ function requireRole(
   if (!roleAtLeast(session.role, minimum)) {
     sendJson(res, 403, {
       error: {
-        message: `Requires the ${minimum} role or higher; you are ${session.role}`,
+        message: tierRefusalMessage(minimum, session.role),
         type: "forbidden",
       },
     });

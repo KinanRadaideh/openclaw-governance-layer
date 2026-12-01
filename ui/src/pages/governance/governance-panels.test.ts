@@ -401,7 +401,7 @@ describe("the organisation panel", () => {
 
   it("counts the accounts that would go, rather than gesturing at them", async () => {
     await mount({ identity: identity("root"), users });
-    expect(text()).toContain("all 2 account(s)");
+    expect(text()).toContain("all 2 accounts");
   });
 
   it("keeps the control dead until the Root username is typed exactly", async () => {

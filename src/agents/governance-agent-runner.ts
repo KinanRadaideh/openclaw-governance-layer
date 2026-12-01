@@ -30,6 +30,7 @@ import {
 } from "../gateway/agent-event-assistant-text.js";
 import type { AgentRunRequest, AgentRunResult } from "../governance/agent-runner.js";
 import { registerAgentRunner } from "../governance/agent-runner.js";
+import { MAX_ATTACHMENT_BYTES } from "../governance/attachment-store.js";
 import { onAgentEvent } from "../infra/agent-events.js";
 import { logWarn } from "../logger.js";
 import { defaultRuntime } from "../runtime.js";
@@ -183,6 +184,36 @@ function subscribeToReply(runId: string, onProgress: (text: string) => void): ()
   };
 }
 
+/**
+ * The files sent with a governance prompt, made ready for the run the way OpenClaw's own
+ * chat makes them ready (T47 3.2.3).
+ *
+ * Every file is handed to the host's attachment parser as a stored file, never inline:
+ * the governance runner has no model catalogue to ask whether the agent's model reads
+ * images, and a stored file reaches a text-only model and an image model alike. The
+ * parser writes each to OpenClaw's inbound media folder and names it in the message, which
+ * is how an attachment in OpenClaw's chat reaches the agent. The governance store keeps
+ * its own copy, which the ledger entry names; the copy in the media folder is the host's,
+ * under the host's own retention. A file the parser refuses stops the run, so the agent is
+ * never told about a file it was not given.
+ */
+async function filesForRun(request: AgentRunRequest) {
+  if (!request.files || request.files.length === 0) {
+    return undefined;
+  }
+  const { parseMessageWithAttachments } = await import("../gateway/chat-attachments.js");
+  return parseMessageWithAttachments(
+    request.message,
+    request.files.map((file) => ({
+      type: "file",
+      mimeType: file.mimeType,
+      fileName: file.fileName,
+      content: file.content,
+    })),
+    { maxBytes: MAX_ATTACHMENT_BYTES, supportsImages: false, acceptNonImage: true },
+  );
+}
+
 async function runGovernancePrompt(request: AgentRunRequest): Promise<AgentRunResult> {
   const { createDefaultDeps } = await import("../cli/deps.js");
   // Kept for a stop as well as for the dashboard, so a stopped turn is closed with
@@ -193,9 +224,13 @@ async function runGovernancePrompt(request: AgentRunRequest): Promise<AgentRunRe
     request.onProgress?.(text);
   });
   try {
+    const files = await filesForRun(request);
     const result = await agentCommandFromIngress(
       {
-        message: request.message,
+        message: files?.message ?? request.message,
+        ...(files
+          ? { images: files.images, imageOrder: files.imageOrder, media: files.media }
+          : {}),
         agentId: request.agentId,
         sessionKey: request.sessionKey,
         runId: request.runId,

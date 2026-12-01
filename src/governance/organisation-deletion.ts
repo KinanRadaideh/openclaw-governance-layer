@@ -88,6 +88,7 @@ import { deprovisionAgent } from "./agent-provisioning.js";
 import { listAgents } from "./agent-registry.js";
 import { retainSentAttachments } from "./attachment-store.js";
 import { groupDir, INSTALLATION_LEDGER_GROUP } from "./paths.js";
+import { pluralizeCounts } from "./plural.js";
 import { revokeSessionsForUser } from "./session-tokens.js";
 import { deleteGroupAccounts, listUsers, OrganisationSessionsError } from "./user-store.js";
 
@@ -244,7 +245,7 @@ export async function deleteOrganisation(
         // operator staring at a failed irreversible action will not assume it.
         remedy:
           `The organisation was not deleted and you are still signed in. ` +
-          `${agentsDeleted} agent(s) were deleted before this one. ` +
+          pluralizeCounts(`${agentsDeleted} agent(s) were deleted before this one. `) +
           `${removed.remedy} Then run the deletion again. It skips what is already gone.`,
         agentsDeleted,
       };
@@ -272,7 +273,10 @@ export async function deleteOrganisation(
       stage: "accounts",
       message: err.message,
       remedy:
-        `Its ${agentsDeleted} agent(s) were deleted and every account is intact. Check the ` +
+        pluralizeCounts(
+          `Its ${agentsDeleted} agent(s) were deleted and every account is intact. `,
+        ) +
+        "Check the " +
         "governance directory's sessions file and permissions, then run the deletion again.",
       agentsDeleted,
     };
@@ -288,7 +292,8 @@ export async function deleteOrganisation(
       // Not "nothing else is left": the group directory is still there, because
       // the purge runs after this point and this arm never reaches it.
       remedy:
-        `Its ${agentsDeleted} agent(s) were deleted. The organisation` +
+        pluralizeCounts(`Its ${agentsDeleted} agent(s) were deleted. `) +
+        "The organisation" +
         ` directory was left untouched, so re-running the deletion will finish it.`,
       agentsDeleted,
     };

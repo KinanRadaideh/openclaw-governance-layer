@@ -630,3 +630,68 @@ describe("streaming, cancellation and capacity (A1 follow-up, and Q-90)", () => 
     await filled.release();
   });
 });
+
+describe("files sent with a prompt (T47 3.2.3)", () => {
+  it("hands the stored bytes to the runner, so the agent receives them", async () => {
+    const { storeAttachment } = await import("./attachment-store.js");
+    const stored = await storeAttachment(TEST_GROUP, {
+      content: Buffer.from("t47 note\n"),
+      declaredName: "t47-note.txt",
+      storedBy: "kinan",
+      agentId: "agent-a",
+    });
+
+    await promptAgent(TEST_GROUP, {
+      agentId: "agent-a",
+      username: "kinan",
+      message: "What does the attached file say?",
+      attachments: [
+        {
+          sha256: stored.sha256,
+          bytes: stored.bytes,
+          mimeType: stored.mimeType,
+          declaredName: stored.declaredName,
+        },
+      ],
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.files).toEqual([
+      {
+        content: Buffer.from("t47 note\n").toString("base64"),
+        mimeType: stored.mimeType,
+        fileName: "t47-note.txt",
+      },
+    ]);
+    // The ledger still records what is provable about the file, never its content.
+    const entries = await tailLedger(TEST_GROUP, 20);
+    const prompt = entries.find((entry) => (entry.resource ?? "").includes("t47-note.txt"));
+    expect(prompt?.resource).toContain(`sha256:${stored.sha256}`);
+    expect(JSON.stringify(entries)).not.toContain("t47 note");
+  });
+
+  it("does not start the agent when a stored file cannot be read, and records why", async () => {
+    const outcome = await promptAgent(TEST_GROUP, {
+      agentId: "agent-a",
+      username: "kinan",
+      message: "read this",
+      attachments: [
+        { sha256: "a".repeat(64), bytes: 3, mimeType: "text/plain", declaredName: "gone.txt" },
+      ],
+    });
+
+    expect(seen).toHaveLength(0);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain("could not be read, so the prompt was not sent");
+    expect(
+      listPromptRuns({ username: "kinan", includeOthers: true, groupAgentIds: ["agent-a"] }),
+    ).toHaveLength(0);
+    const actions = (await ledgerActions()).map((row) => row.toolName);
+    expect(actions).toContain(ADMIN_ACTIONS.agentPromptResult);
+  });
+
+  it("sends no files when none were attached", async () => {
+    await promptAgent(TEST_GROUP, { agentId: "agent-a", username: "kinan", message: "hi" });
+    expect(seen[0]).not.toHaveProperty("files");
+  });
+});

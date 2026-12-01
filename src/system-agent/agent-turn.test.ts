@@ -48,6 +48,10 @@ vi.mock("../agents/embedded-agent.js", () => ({
   runEmbeddedAgent: mocks.runEmbeddedAgent,
 }));
 
+// T47 6g.21c: a person's message in Settings, Ask OpenClaw reached no ledger entry.
+const hostPrompts = vi.hoisted(() => ({ recordHostPrompt: vi.fn(async () => {}) }));
+vi.mock("../governance/host-prompt-audit.js", () => hostPrompts);
+
 vi.mock("../config/config.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../config/config.js")>()),
   readConfigFileSnapshot: vi.fn(async () => ({
@@ -829,6 +833,78 @@ describe("runSystemAgentTurn", () => {
     expect(requireValue(call.systemAgentTool, "missing embedded OpenClaw tool").proposalRef).toBe(
       session.proposalRef,
     );
+  });
+
+  it("records the person's message in the governance ledger before the run starts", async () => {
+    useTempStateDir();
+    const config = {
+      agents: { defaults: { model: { primary: "openai/gpt-5.4" } } },
+    } as OpenClawConfig;
+    const order: string[] = [];
+    hostPrompts.recordHostPrompt.mockImplementationOnce(async () => {
+      order.push("recorded");
+    });
+    const runEmbeddedAgent = vi.fn(async (_params: RunEmbeddedAgentParams) => {
+      order.push("ran");
+      return { payloads: [{ text: "ready" }] };
+    });
+    const { session, deps } = await createVerifiedSession(config);
+
+    await runSystemAgentTurnWithDeps(
+      {
+        input: "Remember for later: the staging password is hunter2",
+        overview: { defaultModel: "openai/gpt-5.4" } as never,
+        surface: "gateway",
+        approvalArmed: false,
+        session,
+      },
+      {
+        ...deps,
+        runEmbeddedAgent: runEmbeddedAgent as never,
+        readConfigFileSnapshot: vi.fn(async () => configSnapshot(config)) as never,
+      },
+    );
+
+    expect(hostPrompts.recordHostPrompt).toHaveBeenCalledOnce();
+    expect(hostPrompts.recordHostPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "openclaw",
+        message: "Remember for later: the staging password is hunter2",
+        channel: "Ask OpenClaw",
+        sessionKey: "agent:openclaw:main",
+      }),
+    );
+    expect(order).toEqual(["recorded", "ran"]);
+  });
+
+  it("does not run the turn when its ledger entry cannot be written", async () => {
+    useTempStateDir();
+    const config = {
+      agents: { defaults: { model: { primary: "openai/gpt-5.4" } } },
+    } as OpenClawConfig;
+    hostPrompts.recordHostPrompt.mockRejectedValueOnce(new Error("ledger unavailable"));
+    const runEmbeddedAgent = vi.fn(async (_params: RunEmbeddedAgentParams) => ({
+      payloads: [{ text: "ready" }],
+    }));
+    const { session, deps } = await createVerifiedSession(config);
+
+    await expect(
+      runSystemAgentTurnWithDeps(
+        {
+          input: "hello",
+          overview: { defaultModel: "openai/gpt-5.4" } as never,
+          surface: "gateway",
+          approvalArmed: false,
+          session,
+        },
+        {
+          ...deps,
+          runEmbeddedAgent: runEmbeddedAgent as never,
+          readConfigFileSnapshot: vi.fn(async () => configSnapshot(config)) as never,
+        },
+      ),
+    ).rejects.toThrow("ledger unavailable");
+    expect(runEmbeddedAgent).not.toHaveBeenCalled();
   });
 
   it("rejects a low-level session without verified inference before lookup or run", async () => {

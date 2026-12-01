@@ -243,10 +243,14 @@ function resolveUnavailablePluginApprovalSurfaceReason(ctx?: HookContext): strin
  * is an Administrator answering on the dashboard, and the agent was left with a bare "Denied by
  * user" that it explained to the User as file permissions and offered `chmod` (T47 6i.19).
  * Any other plugin's approval keeps the plain wording.
+ *
+ * **No tier is named (T47 6g.4).** A User may answer their own agent's question, as may an
+ * Administrator or Root, and the decision that reaches here does not say who answered. Naming
+ * "an Administrator" told a User who had pressed Deny themselves that someone else had.
  */
 export function deniedByUserReason(approval: { pluginId?: string }): string {
   return approval.pluginId === GOVERNANCE_APPROVAL_PLUGIN_ID
-    ? "Denied by an Administrator in the governance dashboard. This is a policy decision, not a file-permission problem: tell the user an Administrator denied it, and do not suggest chmod, sudo or other permission changes."
+    ? "Denied in the governance dashboard by the person who answered this question. This is a policy decision, not a file-permission problem: tell the user it was denied in the governance dashboard, without guessing who denied it, and do not suggest chmod, sudo or other permission changes."
     : "Denied by user";
 }
 

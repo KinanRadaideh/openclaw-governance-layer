@@ -191,14 +191,19 @@ describe("a stopped turn keeps the text it had written (6c.6)", () => {
       body: "/etc/issue says: Ubuntu",
       at: "2026-11-28T16:34:31.000Z",
     };
-    expect(turnText(reply as Parameters<typeof turnText>[0])).toBe("/etc/issue says: Ubuntu");
+    // Since 2026-12-01 an agent's reply is drawn as Markdown (T47 2.2.10); its text is unchanged.
+    expect(shown(reply as Parameters<typeof turnText>[0]).trim()).toBe("/etc/issue says: Ubuntu");
     const text = shown({
       role: "agent",
       body: "Chapter One.",
       at: "2026-11-28T15:03:45.000Z",
       error: "The prompt was cancelled.",
     } as Parameters<typeof turnText>[0]);
-    expect(text).toBe("Chapter One.\n\nThe run did not complete: The prompt was cancelled.");
+    // The reply is drawn as Markdown and the reason is its own block (2026-12-01): the words
+    // are unchanged, and the spacing comes from the blocks.
+    expect(text.replace(/\s+/g, " ").trim()).toBe(
+      "Chapter One. The run did not complete: The prompt was cancelled.",
+    );
     expect(text.split("The prompt was cancelled.")).toHaveLength(2);
   });
 

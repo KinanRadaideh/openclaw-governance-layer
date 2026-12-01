@@ -63,6 +63,7 @@ import {
   nameIsId,
 } from "../identity.ts";
 import type { KillNotice } from "../kill-notice.ts";
+import { pluralizeCounts } from "../plural.ts";
 import type { PanelEffects } from "./account-panels.ts";
 import { sentTurn, streamText, turnText } from "./conversation-text.ts";
 import { foreignFolderWithheldTip, foreignFolderWords } from "./foreign-folder.ts";
@@ -324,11 +325,10 @@ export function renderPendingDecisionsSection(
           title: t("governance.pending.shedTitle"),
           control: renderSettingsStatus({
             kind: "warn",
-            // `t` takes string params, so the count is stringified here rather
-            // than left to the interpolator.
-            label: t("governance.pending.shed", {
-              count: String(props.pendingDecisionsShed),
-            }),
+            // `t` takes string params, so the count is stringified here.
+            label: pluralizeCounts(
+              t("governance.pending.shed", { count: String(props.pendingDecisionsShed) }),
+            ),
           }),
         })
       : nothing;

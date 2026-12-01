@@ -2,6 +2,7 @@
 import type { WebSocket } from "ws";
 import type { ConnectParams } from "../../../packages/gateway-protocol/src/schema/frames.js";
 import type { AgentRuntimeIdentity } from "../agent-runtime-identity-token.js";
+import type { GovernedChatAccount } from "../governance-chat-gate.js";
 import type { PluginNodeCapabilityClient } from "../plugin-node-capability.js";
 import type { WorkerConnectionIdentity } from "../worker-environments/connection-identity.js";
 
@@ -50,6 +51,18 @@ export type GatewayWsClient = PluginNodeCapabilityClient & {
     approvalRuntime?: boolean;
     agentRuntimeIdentity?: AgentRuntimeIdentity;
   };
+  /**
+   * The governance sign-in cookie the browser sent with this connection's upgrade, unverified.
+   * Checked on every agent-bound request from OpenClaw's Chat page (`governance-chat-gate.ts`),
+   * so a sign-out, password reset, role change or deletion takes effect at once.
+   */
+  governanceSessionToken?: string;
+  /**
+   * The governance account this connection last proved, set by the Chat gate on each judged
+   * request (and at connect). Read by the live-event filter, which cannot wait on a lookup, so
+   * a Chat connection receives events only for its account's own conversations.
+   */
+  governanceChatAccount?: GovernedChatAccount;
   canvasHostUrl?: string;
   canvasCapability?: string;
   canvasCapabilityExpiresAtMs?: number;

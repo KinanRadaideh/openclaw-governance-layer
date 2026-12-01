@@ -315,7 +315,7 @@ describe("the signed-history verdict in the ledger section", () => {
     }).textContent;
     expect(text).toContain("Signed history");
     expect(text).toContain("Agrees (2)");
-    expect(text).toContain("Agrees with what 2 ended period(s) signed, through entry #7");
+    expect(text).toContain("Agrees with what 2 ended periods signed, through entry #7");
     expect(text).toContain("until period 3 ends");
   });
 
@@ -419,7 +419,7 @@ describe("the installation chain's signed history", () => {
     const text = host.textContent ?? "";
     expect(text).toContain("Installation ledger signed history");
     // Two rows, one per chain, each with its own verdict.
-    expect(text.split("Agrees with what 1 ended period(s) signed").length - 1).toBe(2);
+    expect(text.split("Agrees with what 1 ended period signed").length - 1).toBe(2);
     // The spoken verdict names the signed history beside the chains'.
     expect(text).toContain("Signed history: Agrees (1)");
   });

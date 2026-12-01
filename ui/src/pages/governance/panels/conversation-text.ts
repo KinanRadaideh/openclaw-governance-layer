@@ -9,20 +9,48 @@
 //
 //     <div style="white-space:pre-wrap">${turnText(turn)}</div>
 import { html, nothing, type TemplateResult } from "lit";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
+import { toSanitizedMarkdownHtml, toStreamingMarkdownHtml } from "../../../components/markdown.ts";
 import { t } from "../../../i18n/index.ts";
 import type { GovernanceConversationTurn } from "../api.ts";
 import { formatTurnTime } from "./format.ts";
 
+/**
+ * An agent's words as the agent wrote them: Markdown, drawn the way OpenClaw's own Chat page
+ * draws it (T47 2.2.10, 6.1: "**Zebra Quill**" showed its asterisks).
+ *
+ * Through the Chat page's renderer, which sanitises with DOMPurify, so HTML or a script in a
+ * reply is shown as text or removed, never run. The class sets normal spacing inside, because
+ * the conversation box is pre-wrap and would otherwise draw every line break between the
+ * rendered blocks; the HTML is trimmed and each template kept to one line for the same reason
+ * (the formatter's line breaks, see the top of this file). A person's own message stays plain
+ * text, shown as they typed it.
+ */
+function agentMarkdown(body: string, streaming = false): TemplateResult {
+  const rendered = (
+    streaming ? toStreamingMarkdownHtml(body) : toSanitizedMarkdownHtml(body)
+  ).trim();
+  return html`<div class="governance-reply-markdown">${unsafeHTML(rendered)}</div>`;
+}
+
 /** A finished turn's text, or the words that stand in for it. */
 export function turnText(turn: GovernanceConversationTurn): TemplateResult | string {
+  const body = turn.role === "agent" && turn.body ? agentMarkdown(turn.body) : turn.body;
   if (turn.error) {
     const reason = html`<em>${t("governance.conversation.failed")}: ${turn.error}</em>`;
     // A stopped run keeps what it had written (finding 460 stores it); the reason follows
     // it. Only the reason was shown, so a cancelled story vanished from the page (T47 6c.6).
-    return turn.body ? html`${turn.body}${"\n\n"}${reason}` : reason;
+    // The reason is its own block after the rendered reply (`governance.css`).
+    if (!turn.body) {
+      return reason;
+    }
+    return html`<div class="governance-turn-ended">
+      ${body}
+      <div>${reason}</div>
+    </div>`;
   }
   if (turn.body) {
-    return turn.body;
+    return body;
   }
   // **An agent turn with no text used to render as a blank line.** Empty is a real
   // outcome and the runner says so in its own comment: it is what happens when every
@@ -35,7 +63,9 @@ export function turnText(turn: GovernanceConversationTurn): TemplateResult | str
 
 /** The reply as it streams in, or a placeholder until its first words arrive. */
 export function streamText(stream: string | undefined): TemplateResult | string {
-  return stream ? stream : html`<em>${t("governance.conversation.thinking")}</em>`;
+  return stream
+    ? agentMarkdown(stream, true)
+    : html`<em>${t("governance.conversation.thinking")}</em>`;
 }
 
 /**

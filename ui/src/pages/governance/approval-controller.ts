@@ -326,7 +326,15 @@ export class ApprovalController implements ReactiveController {
           {
             id: `late:${id}`,
             agentId: asked?.agentId ?? "",
-            message: t("governance.approvals.answerNotUsed", { title: asked?.title ?? id }),
+            // T47 6g.6c: which of the causes applied, where the page can know. The server says
+            // only "no longer waiting", so that one organisation cannot probe another's
+            // approvals; the card's own expiry is enough to tell a lapse from the rest.
+            message: t(
+              asked && Date.now() >= asked.expiresAtMs
+                ? "governance.approvals.answerNotUsedExpired"
+                : "governance.approvals.answerNotUsed",
+              { title: asked?.title ?? id },
+            ),
             severity: "warning",
             at: Date.now(),
           },

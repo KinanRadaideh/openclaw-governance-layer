@@ -44,6 +44,7 @@ import type {
   GovernanceUserRecord,
 } from "../api.ts";
 import { administersAgent } from "../identity.ts";
+import { pluralizeCounts } from "../plural.ts";
 import type { PanelEffects } from "./account-panels.ts";
 import {
   chooseHostDeletion,
@@ -282,7 +283,13 @@ function renderRemoveChoice(
             },
             async () => {
               await props.api().unregisterAgent(agent.agentId);
-              props.onDraft({ removeChoiceFor: "" });
+              // T47 6g.11: the "Created ..." notice may be about this agent, which is no longer
+              // governed; the delete path already clears it (2.2.15), this one did not.
+              props.onDraft({
+                removeChoiceFor: "",
+                provisionNotice: "",
+                provisionNoticeWarning: false,
+              });
               await props.refresh();
             },
           )}
@@ -556,6 +563,10 @@ function renderAgentRow(
                           props.onDraft({
                             rowNotice: inheritedClause(registered.inheritedPolicy) ?? "",
                             rowNoticeWarning: false,
+                            // T47 6g.11: an earlier "Created ..." notice no longer describes
+                            // the registry once another agent has joined it.
+                            provisionNotice: "",
+                            provisionNoticeWarning: false,
                           });
                           await props.refresh();
                         })}
@@ -760,7 +771,9 @@ function inheritedClause(holdings: GovernanceAgentPolicyHoldings | undefined): s
   }
   const parts: string[] = [];
   if (holdings.rules > 0) {
-    parts.push(t("governance.agents.inheritedRules", { count: String(holdings.rules) }));
+    parts.push(
+      pluralizeCounts(t("governance.agents.inheritedRules", { count: String(holdings.rules) })),
+    );
   }
   if (holdings.mode) {
     parts.push(t("governance.agents.inheritedMode"));

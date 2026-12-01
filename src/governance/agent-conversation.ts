@@ -36,9 +36,10 @@ import { randomUUID } from "node:crypto";
 import { readJsonIfExists } from "../infra/json-files.js";
 import { redactToolPayloadText } from "../logging/redact.js";
 import { normalizeAgentId } from "../routing/session-key.js";
-import { canonicalAccountName } from "./account-name.js";
+import { canonicalAccountName, encodeAccountSegment } from "./account-name.js";
 import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
 import { runAgentPrompt, type AgentRunOutcome } from "./agent-runner.js";
+import { readAttachmentBytes } from "./attachment-store.js";
 import { withFileLock } from "./file-lock.js";
 import { conversationsFilePath, ensureGroupDir } from "./paths.js";
 import { loadPolicy } from "./policy-store.js";
@@ -176,18 +177,6 @@ export function parseGovernanceSessionKey(
   // encoding, but folded again so the value this returns is canonical whatever
   // produced the key.
   return { agentId, username: conversationKey(username) };
-}
-
-function encodeAccountSegment(username: string): string {
-  return Array.from(conversationKey(username))
-    .map((char) =>
-      /[a-z0-9_-]/.test(char)
-        ? char
-        : [...new TextEncoder().encode(char)]
-            .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
-            .join(""),
-    )
-    .join("");
 }
 
 /**
@@ -630,17 +619,41 @@ export async function promptAgent(
 
   try {
     input.onStart?.({ runId, sessionKey });
-    let outcome: AgentRunOutcome = await runAgentPrompt({
-      agentId: input.agentId,
-      sessionKey,
-      message,
-      runId,
-      signal: controller.signal,
-      onRunEnded: () => markPromptRunEnded(runId),
-      ...(input.onProgress
-        ? { onProgress: (text: string) => input.onProgress?.(sanitize(text, MAX_REPLY_LENGTH)) }
-        : {}),
-    });
+    // **The files go to the agent with the prompt** (T47 3.2.3). They were recorded above
+    // and then never handed over, so the agent answered "I don't see any attached file".
+    // A file that cannot be read ends this run as a recorded failure, like any other, and the
+    // agent is not started: it must not be told about a file it was not given.
+    let files: { content: string; mimeType: string; fileName: string }[] | undefined;
+    let filesError: string | undefined;
+    if (input.attachments && input.attachments.length > 0) {
+      try {
+        files = await Promise.all(
+          input.attachments.map(async (file) => ({
+            content: (await readAttachmentBytes(groupId, file.sha256)).toString("base64"),
+            mimeType: file.mimeType,
+            fileName: file.declaredName,
+          })),
+        );
+      } catch (err) {
+        filesError = `An attached file could not be read, so the prompt was not sent: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+    let outcome: AgentRunOutcome = filesError
+      ? { supported: true, ok: false, reply: "", error: filesError }
+      : await runAgentPrompt({
+          agentId: input.agentId,
+          sessionKey,
+          message,
+          ...(files ? { files } : {}),
+          runId,
+          signal: controller.signal,
+          onRunEnded: () => markPromptRunEnded(runId),
+          ...(input.onProgress
+            ? {
+                onProgress: (text: string) => input.onProgress?.(sanitize(text, MAX_REPLY_LENGTH)),
+              }
+            : {}),
+        });
     const ending = settlePromptRun(runId);
     const cancelledBy = promptRunCancelledBy(runId);
 

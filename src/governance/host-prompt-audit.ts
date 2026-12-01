@@ -50,6 +50,7 @@ import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
 import { sanitizePromptForAudit } from "./agent-conversation.js";
 import { resolveAgentGroup } from "./agent-group.js";
 import { type BackgroundPromptSource, describeBackgroundPrompt } from "./background-prompt.js";
+import { type ChatAccount, takeChatAccountRun } from "./chat-account-runs.js";
 import { loadLedgerKey } from "./ledger-key.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
 
@@ -171,7 +172,12 @@ function provenanceClause(provenance: HostPromptRecord["provenance"]): string {
 }
 
 /** What the entry says about the prompt, after "prompt …" and before any agent clause. */
-function describePrompt(input: HostPromptRecord, channel: string, key: Buffer | undefined): string {
+function describePrompt(
+  input: HostPromptRecord,
+  channel: string,
+  key: Buffer | undefined,
+  account: ChatAccount | undefined,
+): string {
   const origin = input.origin ?? { kind: "person" };
   switch (origin.kind) {
     case "background":
@@ -193,6 +199,11 @@ function describePrompt(input: HostPromptRecord, channel: string, key: Buffer | 
     }
     case "person":
       break;
+  }
+  // Sent from OpenClaw's Chat page by a signed-in governance account (2026-12-01): the entry
+  // is that account's, so it does not say "no governance account".
+  if (account) {
+    return `prompt via ${channel}: ${sanitizePromptForAudit(input.message)}`;
   }
   return (
     `prompt via ${channel} (no governance account${provenanceClause(input.provenance)}): ` +
@@ -253,9 +264,13 @@ export async function recordHostPrompt(input: HostPromptRecord): Promise<void> {
     const groupId = await resolveAgentGroup(agentId);
     const channel = input.channel?.trim() || UNKNOWN_CHANNEL;
     const key = input.origin?.kind === "background" ? await loadLedgerKey() : undefined;
-    const prompt = describePrompt(input, channel, key);
+    // A person's message from OpenClaw's Chat page, sent while signed in to governance, is
+    // recorded under that account and tier (2026-12-01). A background prompt never is.
+    const account =
+      (input.origin?.kind ?? "person") === "person" ? takeChatAccountRun(input.runId) : undefined;
+    const prompt = describePrompt(input, channel, key, account);
     await recordAdminAction(groupId ?? INSTALLATION_LEDGER_GROUP, {
-      actor: HOST_PROMPT_ACTOR,
+      actor: account ? { name: account.name, role: account.role } : HOST_PROMPT_ACTOR,
       action: ADMIN_ACTIONS.agentPrompt,
       agentId,
       ...(input.runId ? { subjectId: input.runId } : {}),

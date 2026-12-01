@@ -36,6 +36,7 @@ import {
 } from "../../../components/settings-ui.ts";
 import { t } from "../../../i18n/index.ts";
 import type { GovernanceIdentity } from "../api.ts";
+import { pluralizeCounts } from "../plural.ts";
 import type { AccountDrafts, PanelEffects } from "./account-panels.ts";
 import { chooseHostDeletion } from "./agent-delete-choice.ts";
 
@@ -79,7 +80,9 @@ export function renderOrganisationSection(
         // Root is always one of them, so 0 means the list has not loaded yet.
         accounts:
           props.accountCount > 0
-            ? t("governance.organisation.deleteHintCount", { count: String(props.accountCount) })
+            ? pluralizeCounts(
+                t("governance.organisation.deleteHintCount", { count: String(props.accountCount) }),
+              )
             : t("governance.organisation.deleteHintEvery"),
         username: rootUsername,
       }),
@@ -134,25 +137,31 @@ export function renderOrganisationSection(
                           // files are inert, an un-revoked session is not (finding
                           // 229).
                           result.incomplete.length > 0
-                            ? t("governance.organisation.deletedIncomplete", {
-                                accounts: String(result.accountsDeleted),
-                                agents: String(result.agentsDeleted),
-                                steps: result.incomplete.join("; "),
-                              })
+                            ? pluralizeCounts(
+                                t("governance.organisation.deletedIncomplete", {
+                                  accounts: String(result.accountsDeleted),
+                                  agents: String(result.agentsDeleted),
+                                  steps: result.incomplete.join("; "),
+                                }),
+                              )
                             : result.residue.length > 0
                               ? t("governance.organisation.deletedResidue", {
                                   residue: result.residue.join(", "),
                                 })
                               : result.attachmentsRetained > 0
-                                ? t("governance.organisation.deletedWithEvidence", {
-                                    accounts: String(result.accountsDeleted),
-                                    agents: String(result.agentsDeleted),
-                                    attachments: String(result.attachmentsRetained),
-                                  })
-                                : t("governance.organisation.deleted", {
-                                    accounts: String(result.accountsDeleted),
-                                    agents: String(result.agentsDeleted),
-                                  }),
+                                ? pluralizeCounts(
+                                    t("governance.organisation.deletedWithEvidence", {
+                                      accounts: String(result.accountsDeleted),
+                                      agents: String(result.agentsDeleted),
+                                      attachments: String(result.attachmentsRetained),
+                                    }),
+                                  )
+                                : pluralizeCounts(
+                                    t("governance.organisation.deleted", {
+                                      accounts: String(result.accountsDeleted),
+                                      agents: String(result.agentsDeleted),
+                                    }),
+                                  ),
                         );
                       }),
               )}

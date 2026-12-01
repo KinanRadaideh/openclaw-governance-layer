@@ -136,6 +136,11 @@ export const enGovernance: TranslationMap = {
         "Ask a human pauses the agent and waits for a person to approve or refuse. Deny refuses outright (strict default-deny).",
       askOnMiss: "Ask a human",
       askOff: "Deny",
+      // T47 4.2, 3.4.7: the two switches above were dimmed below Administrator with no reason.
+      adminOnlyHint: "Only an Administrator or Root can change this.",
+      // T47 5.3: with rule editing withheld, the forms vanished from Policy with no note here.
+      authoringWithheldHint:
+        "Root has withheld rule editing from your account, so the forms to add and remove rules are not shown. To change a rule, request it under Rule requests, and an Administrator approves it.",
       noRules: "No allow rules yet",
       noRulesHint: "With no rules, every governed action is unlisted and will be denied or asked.",
       noMatchingRules: "No rules match this filter",
@@ -198,6 +203,8 @@ export const enGovernance: TranslationMap = {
       bindsAll: "Global. Binds every agent, including ones not created yet.",
       bindsKnown: "Currently known: {agents}.",
       bindsNoneKnown: "No agents known yet.",
+      // T47 4.2: for a reader narrowed to their own agents who has none.
+      bindsNoneAssigned: "You have no agents assigned, so none are listed here.",
       bindsScoped: "(narrowed to the agents you manage)",
       patternPlaceholder: "Regular expression, e.g. ^ls( .*)?$",
       // Per kind (T93): a network rule names a host, a url rule a whole address with its port.
@@ -353,6 +360,10 @@ export const enGovernance: TranslationMap = {
     },
     ledger: {
       title: "Audit ledger",
+      // T47 4.3: why a Viewer's entries are masked.
+      redactedTitle: "Some details are hidden from Viewers",
+      redactedHint:
+        "Entries marked [redacted for viewer role] hide the pattern, path or command. A Viewer sees what happened, when and by whom; Users and Administrators see the details.",
       intent: "Agent said",
       url: "Address",
       // How a request the agent did not name was reached (T94).
@@ -495,14 +506,17 @@ export const enGovernance: TranslationMap = {
       setOwnPassword:
         "Set a new password for your own Root account? You will be signed out immediately and must sign in again with the new password. Root has no other password recovery. Make sure you have the new one recorded.",
       deleteUser:
-        "Delete this account? This cannot be undone: it is signed out everywhere at once, and giving this person access again means creating a new account.",
+        // T47 5.4, 6g.1: the confirmation did not say the server may still refuse.
+        "Delete this account? This cannot be undone: it is signed out everywhere at once, and giving this person access again means creating a new account. If it still owns agents or has accounts that answer to it, the deletion is refused until those are moved to someone else.",
       // QA of 2026-10-07: Stop agent is a lockdown, and the agent refused every prompt
       // afterwards with nothing in this sentence saying it would.
       stopAgent:
         "Stop this agent? Work already running is interrupted, and the agent stays locked down, refusing every action and prompt, until it is released under Emergency kill switch.",
       killSwitch:
         "Lock down this agent? Work already running is stopped, and every further action is refused until it is released.",
-      changeRole: "Change this account's role?",
+      // T47 5.4, 6g.1: say beforehand when the change can be refused.
+      changeRole:
+        "Change this account's role? An Administrator who still owns agents or has accounts answering to them cannot be moved to a lower role until those are given to someone else.",
       changeRoleAction: "Change role",
     },
     users: {
@@ -653,7 +667,10 @@ export const enGovernance: TranslationMap = {
       alwaysFiled:
         "“{title}” was allowed this time. Allowing it every time is a request under Rule requests: once an Administrator approves it, the agent stops asking.",
       answerNotUsed:
-        "Your answer to “{title}” was not used: the question had already been answered by another account, cancelled, or had expired. The agent's conversation and the audit ledger show the answer that was.",
+        "Your answer to “{title}” was not used: someone else answered it first, or it was cancelled. The agent's conversation and the audit ledger show how it ended.",
+      // T47 6g.6c: the notice listed three causes; the card's own expiry tells this one apart.
+      answerNotUsedExpired:
+        "Your answer to “{title}” was not used: the question had expired before your answer arrived. The audit ledger shows how it ended.",
       // R2 of the QA of 2026-10-19: a system notification while the dashboard tab is hidden,
       // shown only where the browser already allows them. Its body is the question itself.
       notifyTitle: "An agent is waiting for your answer on the governance dashboard",

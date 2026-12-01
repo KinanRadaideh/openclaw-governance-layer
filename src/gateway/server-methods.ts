@@ -23,6 +23,7 @@ import {
   CONTROL_PLANE_RATE_LIMIT_MAX_REQUESTS,
   CONTROL_PLANE_RATE_LIMIT_WINDOW_MS,
 } from "./control-plane-rate-limit.js";
+import { governChatRequest } from "./governance-chat-gate.js";
 import {
   ADMIN_SCOPE,
   authorizeOperatorScopesForMethod,
@@ -336,7 +337,8 @@ function createRequestGatewayMethodRegistry(
 export async function handleGatewayRequest(
   opts: GatewayRequestOptions & { extraHandlers?: GatewayRequestHandlers },
 ): Promise<void> {
-  const { req, respond, client, isWebchatConnect, context, signal } = opts;
+  const { respond, client, isWebchatConnect, context, signal } = opts;
+  let req = opts.req;
   // Prefer the caller-attached registry when it owns the requested method so plugin dispatch
   // metadata newer than global runtime state still authorizes and dispatches correctly. When the
   // attached snapshot does not own the method, rebuild from the process-root registry so late
@@ -350,6 +352,27 @@ export async function handleGatewayRequest(
     respond(false, undefined, authError);
     return;
   }
+  // OpenClaw's Chat page answers to the governance account signed in (2026-12-01): which
+  // agents it lists and may reach, and which conversations are the account's own. Judged
+  // before the session checks below so they see the parameters the handler will (a new
+  // conversation is named under the account). See `governance-chat-gate.ts`.
+  const chatGate = await governChatRequest({
+    method: req.method,
+    params: req.params,
+    client: client ?? null,
+    getConfig: () => context.getRuntimeConfig(),
+  });
+  if (chatGate && "error" in chatGate) {
+    respond(false, undefined, chatGate.error);
+    return;
+  }
+  if (chatGate?.params) {
+    req = { ...req, params: chatGate.params };
+  }
+  const filterResult = chatGate?.filterResult;
+  const respondThroughGate: typeof respond = filterResult
+    ? (ok, payload, error, meta) => respond(ok, ok ? filterResult(payload) : payload, error, meta)
+    : respond;
   const sessionMutation = resolveSessionMutationAuthorization({
     client: client ?? null,
     method: req.method,
@@ -482,7 +505,7 @@ export async function handleGatewayRequest(
       params: (req.params ?? {}) as Record<string, unknown>,
       client,
       isWebchatConnect,
-      respond,
+      respond: respondThroughGate,
       context,
       ...(signal ? { signal } : {}),
       ...(sessionMutation.authorization

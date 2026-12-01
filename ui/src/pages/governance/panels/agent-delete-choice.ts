@@ -20,6 +20,7 @@ import type {
   GovernanceNestedFolderChoice,
   GovernanceNestedFolderOutcome,
 } from "../api.ts";
+import { pluralizeCounts } from "../plural.ts";
 
 /**
  * The question, with what neither answer removes (finding 416): when this agent's folder
@@ -142,11 +143,15 @@ export function deletionNotice(result: GovernanceDeprovisionResult): {
   const outcome =
     result.hostDeletion === "full"
       ? [
-          t("governance.agents.deletedFull", { count: String(result.movedToTrash?.length ?? 0) }),
+          pluralizeCounts(
+            t("governance.agents.deletedFull", { count: String(result.movedToTrash?.length ?? 0) }),
+          ),
           result.attachmentsKept
-            ? t("governance.agents.deletedFullKept", {
-                attachments: String(result.attachmentsKept),
-              })
+            ? pluralizeCounts(
+                t("governance.agents.deletedFullKept", {
+                  attachments: String(result.attachmentsKept),
+                }),
+              )
             : "",
         ]
           .filter(Boolean)
@@ -169,7 +174,9 @@ function leftoverParts(leftovers: GovernanceHostLeftovers): string {
     leftovers.workspaceFiles ? t("governance.agents.leftoverWorkspace") : "",
     leftovers.sessionHistory ? t("governance.agents.leftoverHistory") : "",
     leftovers.scheduledJobs > 0
-      ? t("governance.agents.leftoverJobs", { count: String(leftovers.scheduledJobs) })
+      ? pluralizeCounts(
+          t("governance.agents.leftoverJobs", { count: String(leftovers.scheduledJobs) }),
+        )
       : "",
     leftovers.approvalSettings ? t("governance.agents.leftoverApprovals") : "",
     leftovers.agentFolder ? t("governance.agents.leftoverAgentFolder") : "",

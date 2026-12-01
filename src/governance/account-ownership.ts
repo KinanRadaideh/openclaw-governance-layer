@@ -13,6 +13,7 @@
 // its own lock: the one lock order `withAgentRegistryLock` states.
 import type { AuditActorInput } from "./admin-audit.js";
 import { listAgents, withAgentRegistryLock } from "./agent-registry.js";
+import { pluralizeCounts } from "./plural.js";
 import type { GovernanceRole } from "./roles.js";
 import {
   deleteAccount,
@@ -53,7 +54,9 @@ export function deleteAccountKeepingOwnership(
 export class OwnedAgentsRemainError extends Error {
   constructor(action: "delete" | "demote", username: string, agentIds: readonly string[]) {
     super(
-      `Cannot ${action} ${username}: ${agentIds.length} agent(s) are still owned by them, ` +
+      pluralizeCounts(
+        `Cannot ${action} ${username}: ${agentIds.length} agent(s) are still owned by them, `,
+      ) +
         `${agentIds.join(", ")}. Give each one another owner first (Edit… then Change owner, ` +
         "in Agents in your organisation), or remove it. An agent owned by an account that " +
         "cannot manage it is the state this refuses to create.",

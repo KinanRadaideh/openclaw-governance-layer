@@ -69,6 +69,7 @@ import {
   sessionsFilePath,
   usersFilePath,
 } from "./paths.js";
+import { pluralizeCounts } from "./plural.js";
 import { loadPolicy as loadPolicyForDeployment } from "./policy-store.js";
 
 /**
@@ -578,7 +579,9 @@ export async function readDeploymentStatus(
           // deliberate reduction of the floor the report's central claim rests
           // on, and Chapter 4 quotes this output as evidence.
           "fail",
-          `${disabledCore.length} core rule(s) switched off by Root: ${disabledNames.join("; ")}.`,
+          pluralizeCounts(
+            `${disabledCore.length} core rule(s) switched off by Root: ${disabledNames.join("; ")}.`,
+          ),
           "Switch it back on in the Policy section of the governance dashboard, or record the deviation deliberately. This report is evidence, and it should say what is actually in force.",
         ),
   );
@@ -611,7 +614,9 @@ export async function readDeploymentStatus(
             "deployment.posture_enforce",
             "Governance is enforcing",
             "warn",
-            `Enforcing, except ${monitored.length} agent(s) in Monitor, where actions no rule covers are allowed and only recorded: ${monitored.join(", ")}.`,
+            pluralizeCounts(
+              `Enforcing, except ${monitored.length} agent(s) in Monitor, where actions no rule covers are allowed and only recorded: ${monitored.join(", ")}.`,
+            ),
             "Use default on each agent's posture row in the Policy section once its rules are written.",
           )
         : check(
@@ -650,7 +655,9 @@ export async function readDeploymentStatus(
             "pass",
             attachments.count === 0
               ? "No attachments stored."
-              : `${attachments.count} attachment(s), ${Math.round(attachments.totalBytes / 1024)} KB, all referenced.`,
+              : pluralizeCounts(
+                  `${attachments.count} attachment(s), ${Math.round(attachments.totalBytes / 1024)} KB, all referenced.`,
+                ),
           )
         : check(
             "deployment.attachment_store",
@@ -660,7 +667,9 @@ export async function readDeploymentStatus(
             // do not weaken any control. Calling it `fail` would put it beside a
             // disabled core denial, which is a different order of problem.
             "warn",
-            `${attachments.orphanCount} stored file(s) are not referenced by any ledger entry.`,
+            pluralizeCounts(
+              `${attachments.orphanCount} stored file(s) are not referenced by any ledger entry.`,
+            ),
             "Run the orphan sweep, or investigate whether an index was restored from an older backup than the files beside it.",
           ),
   );

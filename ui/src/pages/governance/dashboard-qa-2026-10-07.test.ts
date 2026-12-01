@@ -158,7 +158,7 @@ describe("the smaller sentences part 1 recorded", () => {
     ).toContain("Removes every account, including your own Root account");
     expect(
       words(mountTemplate(renderOrganisationSection({ ...props, accountCount: 7 }))),
-    ).toContain("Removes all 7 account(s)");
+    ).toContain("Removes all 7 accounts");
   });
 
   it("names whose conversation an approval question came from", () => {
