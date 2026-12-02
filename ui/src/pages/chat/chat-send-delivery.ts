@@ -22,6 +22,7 @@ import {
 import {
   excludeComposerAttachments,
   readQueuedMessageById,
+  removeParkedCopiesOfDelivered,
   removeQueuedMessageWithoutReleasing,
   updateQueuedMessageForSession,
 } from "./chat-queue.ts";
@@ -366,6 +367,7 @@ async function sendQueuedChatMessage(
     if (retireOnAck) {
       removeQueuedMessageWithoutReleasing(host, id, sessionKey);
       retirementFailed = storageMode === "durable" && readQueuedMessageById(host, id) !== null;
+      removeParkedCopiesOfDelivered(host, sendingItem, sessionKey);
     }
     if (isVisible()) {
       if (retireOnAck) {

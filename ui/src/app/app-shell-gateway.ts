@@ -10,6 +10,7 @@ import {
   UI_COMMAND_EVENT,
 } from "../components/panel-toggle-contract.ts";
 import { i18n, isSupportedLocale } from "../i18n/index.ts";
+import { onGovernanceSessionChanged } from "../lib/governance-session-signal.ts";
 import type { ShellRouteState } from "./app-host-route-state.ts";
 import type { ApplicationContext } from "./context.ts";
 import {
@@ -86,6 +87,12 @@ function diffAgentRoster(
 }
 
 export class ShellGatewayOwner {
+  // A Governance sign-in or sign-out changes which agents this browser may reach, and the agent
+  // list is otherwise read only when the page has none: read it again once the connection the
+  // change opened is up (T47 6k.3, 2026-12-02). `undefined` means no change is waiting.
+  private clientBeforeSignInChange: GatewayBrowserClient | null | undefined;
+  private stopSignInWatch: (() => void) | null = null;
+
   constructor(private readonly host: ShellGatewayHost) {}
 
   reconcileServerUiPrefs(runtimeConfig: ApplicationContext["runtimeConfig"]): void {
@@ -258,6 +265,18 @@ export class ShellGatewayOwner {
   }
 
   synchronizeGateway(snapshot: ApplicationContext["gateway"]["snapshot"]): void {
+    this.stopSignInWatch ??= onGovernanceSessionChanged(() => {
+      this.clientBeforeSignInChange = this.host.context?.gateway.snapshot.client ?? null;
+    });
+    if (
+      this.clientBeforeSignInChange !== undefined &&
+      snapshot.phase === "connected" &&
+      snapshot.client &&
+      snapshot.client !== this.clientBeforeSignInChange
+    ) {
+      this.clientBeforeSignInChange = undefined;
+      void this.refreshAgentRoster();
+    }
     const previousPhase = this.host.previousGatewayPhase;
     this.host.previousGatewayPhase = snapshot.phase;
     this.updateGatewaySessionKey(snapshot);
@@ -350,6 +369,9 @@ export class ShellGatewayOwner {
   }
 
   dispose(): void {
+    this.stopSignInWatch?.();
+    this.stopSignInWatch = null;
+    this.clientBeforeSignInChange = undefined;
     this.host.lastLocalePrefSignature = null;
     this.reset();
   }

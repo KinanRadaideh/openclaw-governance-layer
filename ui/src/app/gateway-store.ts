@@ -11,6 +11,7 @@ import {
 } from "../api/gateway.ts";
 import { CONTROL_UI_BUILD_INFO } from "../build-info.ts";
 import { bumpCanvasWidgetFrameConnectionGeneration } from "../lib/chat/canvas-widget-frame-generation.ts";
+import { onGovernanceSessionChanged } from "../lib/governance-session-signal.ts";
 import { setAvatarGatewayOrigin } from "../lib/identity-avatar.ts";
 import { resolveSessionKey } from "../lib/sessions/index.ts";
 import { generateUUID } from "../lib/uuid.ts";
@@ -106,6 +107,9 @@ export function createApplicationGateway(
   // kicking the operator back to the login gate.
   let everConnected = false;
   let stopped = true;
+  // The Gateway reads the governance cookie when the socket opens, so a Governance sign-in or
+  // sign-out opens a new one: the Chat page and Ask OpenClaw follow without a page reload (T47 6k.3).
+  let stopGovernanceSessionWatch: (() => void) | null = null;
   // Snapshot observers can synchronously stop or replace their publishing client.
   const isCurrentClient = (expected: GatewayBrowserClient | null) =>
     !stopped && client === expected;
@@ -269,6 +273,13 @@ export function createApplicationGateway(
 
   const connect = (overrides: ApplicationGatewayConnectOptions = {}) => {
     stopped = false;
+    // A fresh client, as event-gap recovery uses, so everything keyed to the client (the agent
+    // list, the runtime config, the Chat page's history) is read again under the new account.
+    stopGovernanceSessionWatch ??= onGovernanceSessionChanged(() => {
+      if (!stopped) {
+        connect();
+      }
+    });
     const { sessionKey: requestedSessionKey, ...connectionOverrides } = overrides;
     const nextConnection = {
       ...connection,
@@ -491,6 +502,8 @@ export function createApplicationGateway(
     start: () => connect(),
     stop: () => {
       stopped = true;
+      stopGovernanceSessionWatch?.();
+      stopGovernanceSessionWatch = null;
       clearOfflineIndicatorTimer();
       stopCanvasSurfaceLease();
       client?.stop();

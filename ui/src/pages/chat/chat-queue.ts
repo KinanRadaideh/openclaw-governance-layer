@@ -343,6 +343,39 @@ export function removeQueuedMessage(host: ChatQueueScopedSessionHost, id: string
   }
 }
 
+/**
+ * Drops the parked "Failed" copies of a message whose same text has just been accepted.
+ *
+ * A refused send is parked as failed and also put back in the composer, on purpose, so it can
+ * be resent or dismissed. Resending it from the composer left the parked copy on screen after
+ * the message had gone through (T47 6k.31, 2026-12-02: a governance "locked down" refusal still
+ * showing after the agent was released and answered). Only an exact text match in the same
+ * conversation, with no attachments on either, is taken for the same message.
+ */
+export function removeParkedCopiesOfDelivered(
+  host: ChatQueueScopedSessionHost,
+  delivered: ChatQueueItem,
+  sessionKey: string,
+): void {
+  const text = delivered.text.trim();
+  if (!text || delivered.attachments?.length) {
+    return;
+  }
+  const parked = chatOutboxOwner(host)
+    .allItems(host)
+    .filter(
+      (item) =>
+        item.id !== delivered.id &&
+        item.sendState === "failed" &&
+        (item.sessionKey ?? host.sessionKey) === sessionKey &&
+        !item.attachments?.length &&
+        item.text.trim() === text,
+    );
+  for (const item of parked) {
+    removeQueuedMessageWithoutReleasing(host, item.id, sessionKey, item.agentId);
+  }
+}
+
 export function removeDeliveredQueuedChatSendForRun(
   host: ChatQueueScopedSessionHost,
   runId: string | undefined,
@@ -361,6 +394,7 @@ export function removeDeliveredQueuedChatSendForRun(
     return null;
   }
   releaseChatAttachmentPayloads(excludeComposerAttachments(host, removed.attachments));
+  removeParkedCopiesOfDelivered(host, removed, match.outbox.sessionKey);
   return removed;
 }
 

@@ -7232,6 +7232,61 @@ describe("handleSendChat", () => {
     });
   });
 
+  // T47 6k.31 (2026-12-02): a governance "locked down" refusal parked the message as Failed and
+  // put it back in the composer; after the release Mohammad sent it again from the composer, it
+  // was answered, and the parked Failed copy stayed on screen saying the agent was locked down.
+  describe("a refused message sent again from the composer", () => {
+    const LOCKED = 'Agent "zebra-quill" is locked down. An Administrator can release it.';
+
+    function lockableHost(state: { locked: boolean }) {
+      return makeChatHost({
+        requestHandlers: {
+          "chat.send": (params: unknown) => {
+            if (state.locked) {
+              throw new GatewayRequestError({ code: "FORBIDDEN", message: LOCKED });
+            }
+            const payload = requireRecord(params, "chat.send payload");
+            return { runId: String(payload.idempotencyKey), status: "started" };
+          },
+        },
+        chatMessage: "say hello",
+      });
+    }
+
+    it("drops the parked Failed copy once the resent message is delivered", async () => {
+      const state = { locked: true };
+      const host = lockableHost(state);
+      await handleSendChat(host);
+      expect(host.chatMessage).toBe("say hello");
+      expect(host.chatQueue).toEqual([
+        expect.objectContaining({ text: "say hello", sendState: "failed", sendError: LOCKED }),
+      ]);
+
+      state.locked = false;
+      await handleSendChat(host);
+      const resent = host.chatQueue.find((item) => item.sendState !== "failed");
+      expect(resent?.sendRunId).toBeTruthy();
+      expect(removeDeliveredQueuedChatSendForRun(host, resent?.sendRunId)).toMatchObject({
+        text: "say hello",
+      });
+      expect(host.chatQueue).toStrictEqual([]);
+    });
+
+    it("keeps the parked copy when a different message is delivered", async () => {
+      const state = { locked: true };
+      const host = lockableHost(state);
+      await handleSendChat(host);
+      state.locked = false;
+      host.chatMessage = "something else";
+      await handleSendChat(host);
+      const resent = host.chatQueue.find((item) => item.sendState !== "failed");
+      removeDeliveredQueuedChatSendForRun(host, resent?.sendRunId);
+      expect(host.chatQueue).toEqual([
+        expect.objectContaining({ text: "say hello", sendState: "failed" }),
+      ]);
+    });
+  });
+
   it("clears chat state when /clear resets chat history", async () => {
     const host = makeChatHost({
       requestHandlers: {

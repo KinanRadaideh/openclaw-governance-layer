@@ -6,6 +6,8 @@
 // endpoints enforce their own named-account session via an HttpOnly cookie
 // issued by /control-ui/governance/login. Hence `credentials: "same-origin"`.
 import type { GovernanceRole } from "../../../../src/governance/roles.ts";
+// After a sign-in, Root registration or sign-out the Chat page and Ask OpenClaw reconnect (T47 6k.3).
+import { announced } from "../../lib/governance-session-signal.ts";
 import type {
   AccountDeletionResponse,
   GovernanceUserRecord,
@@ -349,7 +351,9 @@ export class GovernanceApi {
   // reads the *status*, which this does not change.
   login(username: string, password: string): Promise<GovernanceIdentity> {
     const body = { username, password };
-    return this.request<GovernanceIdentity>("login", { method: "POST", body }, AUTHENTICATING);
+    return this.request<GovernanceIdentity>("login", { method: "POST", body }, AUTHENTICATING).then(
+      announced,
+    );
   }
 
   bootstrapRoot(username: string, password: string): Promise<GovernanceIdentity> {
@@ -358,11 +362,11 @@ export class GovernanceApi {
       "bootstrap-root",
       { method: "POST", body },
       AUTHENTICATING,
-    );
+    ).then(announced);
   }
 
   logout(): Promise<{ ok: true }> {
-    return this.request<{ ok: true }>("logout", { method: "POST", body: {} });
+    return this.request<{ ok: true }>("logout", { method: "POST", body: {} }).then(announced);
   }
 
   policy(): Promise<GovernancePolicyDocument> {
