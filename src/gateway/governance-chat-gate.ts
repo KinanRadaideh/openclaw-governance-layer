@@ -38,10 +38,14 @@ import { ErrorCodes, errorShape } from "../../packages/gateway-protocol/src/inde
 import { resolveDefaultAgentId } from "../agents/agent-scope-config.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { encodeAccountSegment } from "../governance/account-name.js";
+import { ADMIN_ACTIONS, recordAdminAction } from "../governance/admin-audit.js";
+import { resolveAgentGroup } from "../governance/agent-group.js";
 import { listAgents } from "../governance/agent-registry.js";
 import { noteChatAccountRun } from "../governance/chat-account-runs.js";
+import { lockedPromptLedgerTarget, lockedPromptRefusal } from "../governance/lockdown-wording.js";
 import { isUnconfiguredTestRun } from "../governance/paths.js";
 import { canManageAgent } from "../governance/permissions.js";
+import { loadPolicy } from "../governance/policy-store.js";
 import { type GovernanceRole, roleAtLeast } from "../governance/roles.js";
 import { type GovernanceSession, verifySession } from "../governance/session-tokens.js";
 import { normalizeAgentId } from "../routing/session-key.js";
@@ -225,6 +229,15 @@ export function canReceiveGovernedChatEvent(
   );
 }
 
+/** A turn's run id: the request's idempotency key, on the methods that start a turn. */
+function idempotencyKeyOf(params: unknown): string | undefined {
+  const key =
+    params && typeof params === "object"
+      ? (params as { idempotencyKey?: unknown }).idempotencyKey
+      : undefined;
+  return typeof key === "string" && key ? key : undefined;
+}
+
 function refusal(message: string): ErrorShape {
   return errorShape(ErrorCodes.FORBIDDEN, message);
 }
@@ -386,13 +399,32 @@ export async function governChatRequest(input: {
     // conversation, which belongs to nobody here.
     return { error: refusal(notYourConversation(session)) };
   }
+  // A message to a locked agent is refused before the model is reached, as the governance
+  // page's own conversation refuses it (2026-12-02, T47 6k, found by Mohammad: a locked agent
+  // still talked here, and only its actions were refused). Same sentence, same ledger entry.
+  // The lock is read from the agent's own group, as the tool gate reads it (`resolveAgentGroup`).
+  if (TURN_METHODS.has(method)) {
+    for (const agentId of named) {
+      const agentGroup = await resolveAgentGroup(agentId);
+      if (!agentGroup || !(await loadPolicy(agentGroup)).lockedAgents.includes(agentId)) {
+        continue;
+      }
+      await recordAdminAction(agentGroup, {
+        actor: { name: session.username, role: session.role },
+        action: ADMIN_ACTIONS.agentPrompt,
+        agentId,
+        subjectId: idempotencyKeyOf(params) ?? `chat-${randomUUID()}`,
+        outcome: "deny",
+        target: lockedPromptLedgerTarget(agentId),
+      });
+      return { error: refusal(lockedPromptRefusal(agentId)) };
+    }
+  }
   // A message that will start a turn: the ledger entry for that turn names this account. The
   // turn's run id is the request's idempotency key on these methods.
-  if (TURN_METHODS.has(method) && params && typeof params === "object") {
-    const runId = (params as { idempotencyKey?: unknown }).idempotencyKey;
-    if (typeof runId === "string") {
-      noteChatAccountRun(runId, { name: session.username, role: session.role });
-    }
+  const runId = TURN_METHODS.has(method) ? idempotencyKeyOf(params) : undefined;
+  if (runId) {
+    noteChatAccountRun(runId, { name: session.username, role: session.role });
   }
   // A list is filtered whatever it names; a request about no agent may still return rows of
   // many. Other results (a conversation's messages, a send's receipt) are not lists of

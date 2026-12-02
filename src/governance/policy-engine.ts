@@ -35,6 +35,11 @@ import {
   type LedgerVia,
 } from "./audit-ledger.js";
 import { escalationQuestion, foreignFolderTarget } from "./foreign-folder-approval.js";
+import {
+  lockedActionRefusal,
+  lockedAncestorRefusal,
+  lockedLineageUnknownRefusal,
+} from "./lockdown-wording.js";
 import { resolveGovernedPath, resolveGovernedPathForms } from "./path-normalize.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
 import { escapeRegExp } from "./pattern-match.js";
@@ -828,12 +833,13 @@ export async function evaluateGovernancePolicy(
     // all and says so plainly.
     return {
       block: true,
+      // Each says it is a refusal and that nothing was done: the model reads it as the tool's
+      // result, and the bare phrase was once reported as a file's contents (2026-12-02).
       blockReason: lockedAncestor
-        ? `governance: this session was spawned by agent "${lockedAncestor.agentId}", which is locked down`
+        ? lockedAncestorRefusal(lockedAncestor.agentId)
         : lineageUnreadable
-          ? "governance: a kill switch is engaged and this session's origin cannot be read, " +
-            "so it cannot be shown to be unrelated to the agent that was stopped"
-          : `governance: agent "${agentId}" is locked down`,
+          ? lockedLineageUnknownRefusal()
+          : lockedActionRefusal(agentId),
     };
   }
 

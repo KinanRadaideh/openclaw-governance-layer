@@ -41,6 +41,7 @@ import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
 import { runAgentPrompt, type AgentRunOutcome } from "./agent-runner.js";
 import { readAttachmentBytes } from "./attachment-store.js";
 import { withFileLock } from "./file-lock.js";
+import { lockedPromptLedgerTarget, lockedPromptRefusal } from "./lockdown-wording.js";
 import { conversationsFilePath, ensureGroupDir } from "./paths.js";
 import { loadPolicy } from "./policy-store.js";
 import {
@@ -529,7 +530,7 @@ export async function promptAgent(
       agentId: input.agentId,
       subjectId: runId,
       outcome: "deny",
-      target: `prompt refused: agent "${input.agentId}" is locked down`,
+      target: lockedPromptLedgerTarget(input.agentId),
     });
     return {
       ok: false,
@@ -537,7 +538,7 @@ export async function promptAgent(
       sessionKey,
       reply: "",
       lockedDown: true,
-      error: `Agent "${input.agentId}" is locked down. An Administrator can release it under Emergency kill switch; then you can prompt it again.`,
+      error: lockedPromptRefusal(input.agentId),
     };
   }
 

@@ -7,7 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { tailLedger } from "../governance/audit-ledger.js";
 import { resetChatAccountRuns, takeChatAccountRun } from "../governance/chat-account-runs.js";
+import { lockedPromptRefusal } from "../governance/lockdown-wording.js";
+import { lockAgent, unlockAgent } from "../governance/policy-store.js";
 import type { GovernanceRole } from "../governance/roles.js";
 import { issueSession, revokeSession } from "../governance/session-tokens.js";
 import { seedGroupWithAgents } from "../governance/test-group.js";
@@ -257,6 +260,51 @@ describe("conversations are private to each account", () => {
     expect(
       errorMessage(await gate("chat.send", send("agent:agent-a:chat-user:test"), client)),
     ).toContain("not one of user:test's");
+  });
+});
+
+describe("a locked-down agent (2026-12-02, T47 6k)", () => {
+  // Found by Mohammad: a locked agent still answered on the Chat page. Only its actions were
+  // refused; the governance page's own conversation refuses the message itself.
+  it("refuses a message to it, with the governance page's sentence, and records the refusal", async () => {
+    await lockAgent(groupId, "agent-a");
+    const token = await signedIn("user", ["agent-a"]);
+    for (const [method, params] of [
+      ["chat.send", send(own("agent-a"), "run-locked")],
+      ["sessions.send", send(own("agent-a"), "run-locked-2")],
+      ["agent", { agentId: "agent-a", sessionKey: own("agent-a"), message: "hi" }],
+    ] as const) {
+      expect(errorMessage(await gate(method, params, browser(token)))).toBe(
+        lockedPromptRefusal("agent-a"),
+      );
+    }
+    // No turn was noted under the account, since none will run.
+    expect(takeChatAccountRun("run-locked")).toBeUndefined();
+    const refused = (await tailLedger(groupId, 20)).filter(
+      (entry) => entry.resource === 'prompt refused: agent "agent-a" is locked down',
+    );
+    expect(refused).toHaveLength(3);
+    expect(refused[0]).toMatchObject({ agentId: "agent-a", decision: "deny" });
+  });
+
+  it("leaves reading the conversation alone, and the account's other agents", async () => {
+    await lockAgent(groupId, "agent-a");
+    const token = await signedIn("administrator");
+    expect(
+      await gate("chat.history", { sessionKey: own("agent-a", "admin1") }, browser(token)),
+    ).toBeUndefined();
+    expect(await gate("chat.send", send(own("agent-b", "admin1")), browser(token))).toBeUndefined();
+  });
+
+  it("lets the message through again once the agent is released", async () => {
+    await lockAgent(groupId, "agent-a");
+    const token = await signedIn("user", ["agent-a"]);
+    expect(errorMessage(await gate("chat.send", send(own("agent-a")), browser(token)))).toBe(
+      lockedPromptRefusal("agent-a"),
+    );
+    await unlockAgent(groupId, "agent-a");
+    expect(await gate("chat.send", send(own("agent-a"), "run-8"), browser(token))).toBeUndefined();
+    expect(takeChatAccountRun("run-8")).toEqual({ name: "UserTest", role: "user" });
   });
 });
 
