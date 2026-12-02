@@ -10,8 +10,10 @@ type Listener = () => void;
 
 const listeners = new Set<Listener>();
 let channel: BroadcastChannel | null | undefined;
+let generation = 0;
 
 function notify(): void {
+  generation += 1;
   for (const listener of Array.from(listeners)) {
     try {
       listener();
@@ -28,6 +30,16 @@ function sharedChannel(): BroadcastChannel | null {
     channel?.addEventListener("message", () => notify());
   }
   return channel;
+}
+
+/**
+ * Counts this browser's Governance sign-ins and sign-outs seen by this page (here or in
+ * another tab). Ask OpenClaw treats a new count as a different person, so the conversation of
+ * the account before is not left on screen for the next (T47 6k.34, 2026-12-02).
+ */
+export function governanceSessionGeneration(): number {
+  sharedChannel();
+  return generation;
 }
 
 /** Called once a sign-in, first-Root registration or sign-out has succeeded. */

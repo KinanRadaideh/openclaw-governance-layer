@@ -37,6 +37,29 @@ export function appendTranscriptReset(opts: { env?: NodeJS.ProcessEnv } = {}): v
 }
 
 /**
+ * The turns to show as Ask OpenClaw's history: everything except the greetings that open each
+ * conversation. Every saved exchange starts with the person's own turn (`completeTurn`), and the
+ * turns of one save share their `at`; only a greeting is saved with no person's turn before it
+ * in its save. Without this, a greeting piled up on every page load and every Governance sign-in
+ * (T47, Mohammad, 2026-12-02). The turns stay stored and still seed the model's context.
+ */
+export function withoutGreetingTurns(
+  turns: readonly SystemAgentTranscriptTurn[],
+): SystemAgentTranscriptTurn[] {
+  return turns.filter((turn, index) => {
+    if (turn.role !== "assistant") {
+      return true;
+    }
+    for (let earlier = index - 1; earlier >= 0 && turns[earlier]?.at === turn.at; earlier -= 1) {
+      if (turns[earlier]?.role === "user") {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+/**
  * Read the newest window in conversational (oldest-first) order. Markers are
  * never exposed; seeding may additionally start after the newest marker.
  */

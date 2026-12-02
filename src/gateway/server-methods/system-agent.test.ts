@@ -85,7 +85,10 @@ vi.mock("../../wizard/setup.shared.js", () => ({
   readSetupConfigFileSnapshot: setupSharedMocks.readSetupConfigFileSnapshot,
   writeWizardConfigFile: setupSharedMocks.writeWizardConfigFile,
 }));
-vi.mock("../../system-agent/transcript-store.js", () => ({
+vi.mock("../../system-agent/transcript-store.js", async (importOriginal) => ({
+  withoutGreetingTurns: (
+    await importOriginal<typeof import("../../system-agent/transcript-store.js")>()
+  ).withoutGreetingTurns,
   appendTranscriptReset: transcriptStoreMocks.appendTranscriptReset,
   appendTranscriptTurn: transcriptStoreMocks.appendTranscriptTurn,
   readTranscriptTail: transcriptStoreMocks.readTranscriptTail,
@@ -780,12 +783,14 @@ describe("openclaw.chat", () => {
   });
 
   it("returns history oldest-first with default and explicit bounded limits", async () => {
+    // One save shares its `at`; a greeting saved alone is left out (withoutGreetingTurns, T47).
     const turns = [
       { role: "user" as const, text: "one", at: 1 },
-      { role: "assistant" as const, text: "two", at: 2 },
+      { role: "assistant" as const, text: "two", at: 1 },
     ];
+    const greeting = { role: "assistant" as const, text: "Hi, I'm OpenClaw", at: 0 };
     transcriptStoreMocks.readTranscriptTail.mockImplementation((limit: number) =>
-      turns.slice(-limit),
+      [greeting, ...turns].slice(-limit),
     );
     const invoke = async (params: Record<string, unknown>) => {
       const { calls, respond } = makeRespond();
@@ -795,11 +800,8 @@ describe("openclaw.chat", () => {
 
     expect(await invoke({})).toEqual({ ok: true, payload: { turns }, error: undefined });
     expect(transcriptStoreMocks.readTranscriptTail).toHaveBeenLastCalledWith(100);
-    expect(await invoke({ limit: 1 })).toEqual({
-      ok: true,
-      payload: { turns: [turns[1]] },
-      error: undefined,
-    });
+    expect(await invoke({ limit: 2 })).toEqual({ ok: true, payload: { turns }, error: undefined });
+    expect(transcriptStoreMocks.readTranscriptTail).toHaveBeenLastCalledWith(2);
     expect((await invoke({ limit: 501 }))?.ok).toBe(false);
   });
 

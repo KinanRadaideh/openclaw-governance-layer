@@ -9,6 +9,8 @@ describe("custodian page", () => {
   beforeEach(() => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
     window.history.replaceState({}, "", "/");
+    // The greeting choice is remembered in this browser (greeting-memory.ts).
+    localStorage.clear();
   });
 
   afterEach(() => {

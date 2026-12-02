@@ -9,10 +9,16 @@ import { selectApplicationSession } from "../../app/agent-selection.ts";
 import type { ApplicationContext } from "../../app/context.ts";
 import { t } from "../../i18n/index.ts";
 import { canCallGatewayMethod, isGatewayMethodAdvertised } from "../../lib/gateway-methods.ts";
+import { governanceSessionGeneration } from "../../lib/governance-session-signal.ts";
 import { buildAgentMainSessionKey, normalizeAgentId } from "../../lib/sessions/session-key.ts";
 import { pathForCustodianAgentHandoff } from "./custodian-navigation.ts";
 import { custodianWizardSubmission, initialCustodianWizardValue } from "./custodian-wizard-step.ts";
 import * as eventNudgeState from "./event-nudge.ts";
+import {
+  isGreetingQuickActions,
+  rememberGreetingChoice,
+  shouldShowGreeting,
+} from "./greeting-memory.ts";
 import {
   custodianChatParams,
   isCustodianSessionInvalidatedError,
@@ -274,6 +280,9 @@ export class CustodianSessionStore {
       this.exitSetup();
       return;
     }
+    if (isGreetingQuickActions(question)) {
+      rememberGreetingChoice(question);
+    }
     const outcome = await this.send(
       question.isOther ? t("optionCard.skip") : "cancel",
       t("optionCard.skip"),
@@ -293,6 +302,9 @@ export class CustodianSessionStore {
       return;
     }
     const option = question.options.find((candidate) => candidate.label === label);
+    if (isGreetingQuickActions(question)) {
+      rememberGreetingChoice(question);
+    }
     void this.send(option?.reply ?? label, label, true);
   }
 
@@ -339,7 +351,10 @@ export class CustodianSessionStore {
     if (auth) {
       this.lastHelloDeviceToken = auth.deviceToken ?? "";
     }
-    return JSON.stringify([gatewayUrl, token, password, bootstrapToken, this.lastHelloDeviceToken]);
+    // The Governance account is the person behind the page too (T47 6k.34).
+    const governance = governanceSessionGeneration();
+    const device = this.lastHelloDeviceToken;
+    return JSON.stringify([gatewayUrl, token, password, bootstrapToken, device, governance]);
   }
 
   private startSession(
@@ -616,7 +631,13 @@ export class CustodianSessionStore {
       this.wizardValue = step ? initialCustodianWizardValue(step) : undefined;
       this.wizardSecretVisible = false;
       const silentReply = SILENT_REPLY_PATTERN.test(result.reply);
-      if (!silentReply || question || step) {
+      // The greeting of a new conversation shows once, then only when something needs
+      // attention (greeting-memory.ts, T47 2026-12-02).
+      const greetingHidden =
+        !hasCustodianUserInput(params) &&
+        isGreetingQuickActions(question) &&
+        !shouldShowGreeting(question);
+      if (!greetingHidden && (!silentReply || question || step)) {
         this.appendAssistant(silentReply ? "" : result.reply, question, step);
       }
       if (result.action === "open-agent") {
