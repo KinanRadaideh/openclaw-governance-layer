@@ -1,8 +1,5 @@
 // OpenClaw assistant planning converts fuzzy user text into one safe command.
 import { randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { SessionManager } from "../agents/sessions/session-manager.js";
 import {
   SYSTEM_AGENT_ASSISTANT_SYSTEM_PROMPT,
@@ -17,6 +14,7 @@ import { resolveSystemAgentAssistantTimeoutMs } from "./assistant-timeout.js";
 import type { SystemAgentGreetingFacts, SystemAgentGreetingPlan } from "./greeting.js";
 import { SystemAgentInferenceUnavailableError } from "./inference-error.js";
 import type { SystemAgentOverview } from "./overview.js";
+import { acquirePlannerWorkspace, releasePlannerWorkspace } from "./planner-workspace-pool.js";
 import {
   resolveSystemAgentExpectedAgentHarnessRuntimeArtifact,
   resolveSystemAgentVerifiedInferenceRoute,
@@ -230,13 +228,9 @@ async function requireVerifiedPlannerRoute(
   throw new SystemAgentInferenceUnavailableError("planner");
 }
 
-async function createTempPlannerDir(): Promise<string> {
-  return await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-planner-"));
-}
-
-async function removeTempPlannerDir(dir: string): Promise<void> {
-  await fs.rm(dir, { recursive: true, force: true });
-}
+// A fixed, emptied folder lets later runs reuse the prepared model runtime (T47 6k.34).
+const createTempPlannerDir = acquirePlannerWorkspace;
+const removeTempPlannerDir = releasePlannerWorkspace;
 
 function extractPlannerResultText(result: {
   payloads?: Array<{ text?: string }>;
