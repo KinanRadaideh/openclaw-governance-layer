@@ -574,6 +574,12 @@ export function abortChatRunById(
     runId: string;
     sessionKey: string;
     stopReason?: string;
+    /**
+     * Why the run ended, said on the Chat page beside the stopped reply. The
+     * governance kill switch passes Talk's sentence, so a reply stopped by someone
+     * else does not read as a finished one (T47 6l.8).
+     */
+    notice?: string;
   },
 ): { aborted: boolean } {
   const { runId, sessionKey, stopReason } = params;
@@ -617,7 +623,7 @@ export function abortChatRunById(
       agentId: active.agentId,
       stopReason,
       partialText,
-      errorMessage: active.toolErrorSummary,
+      errorMessage: active.toolErrorSummary ?? params.notice,
     });
   }
   emitAgentEvent({

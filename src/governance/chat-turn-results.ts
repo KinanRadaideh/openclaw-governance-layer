@@ -80,15 +80,20 @@ export type ChatTurnResult = {
   replyLength: number;
   errorMessage?: string;
   cancelledBy?: ChatAccount;
+  /** The aborted event's reason; "timeout" is the turn's time limit (T47 6l.9). */
+  stopReason?: string;
 };
 
 /** Writes the result entry, and a cancel entry first when someone pressed Stop. */
 export async function recordChatTurnResult(result: ChatTurnResult): Promise<void> {
   const groupId = (await resolveAgentGroup(result.agentId)) ?? INSTALLATION_LEDGER_GROUP;
   const actor = { name: result.account.name, role: result.account.role };
-  let stoppedBy: "cancel" | "kill-switch" | undefined;
+  let stoppedBy: "cancel" | "kill-switch" | "timeout" | undefined;
   if (result.state === "aborted") {
-    if (result.cancelledBy) {
+    if (result.stopReason === "timeout") {
+      // Talk's wording for the same ending ("run timeout after N chars", agent-conversation.ts).
+      stoppedBy = "timeout";
+    } else if (result.cancelledBy) {
       stoppedBy = "cancel";
       await recordAdminAction(groupId, {
         actor: { name: result.cancelledBy.name, role: result.cancelledBy.role },
@@ -109,7 +114,9 @@ export async function recordChatTurnResult(result: ChatTurnResult): Promise<void
         ? `run failed: ${sanitizePromptForAudit(result.errorMessage?.trim() || "unknown")}`
         : stoppedBy === "kill-switch"
           ? `run stopped by the kill switch after ${length} chars`
-          : `run cancelled after ${length} chars`;
+          : stoppedBy === "timeout"
+            ? `run timeout after ${length} chars`
+            : `run cancelled after ${length} chars`;
   await recordAdminAction(groupId, {
     actor,
     action: ADMIN_ACTIONS.agentPromptResult,
@@ -149,6 +156,7 @@ export function observeChatEvent(payload: unknown, now = Date.now()): void {
     replyLength: replyText(event.message).length,
     ...(typeof event.errorMessage === "string" ? { errorMessage: event.errorMessage } : {}),
     ...(cancelledBy ? { cancelledBy } : {}),
+    ...(typeof event.stopReason === "string" ? { stopReason: event.stopReason } : {}),
   }).catch((err: unknown) => {
     recordedRuns.delete(runId);
     log.warn(`could not record a Chat turn's result in the ledger: ${String(err)}`);

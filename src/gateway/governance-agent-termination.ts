@@ -30,6 +30,9 @@ import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.j
 import { abortChatRunById, type ChatAbortOps } from "./chat-abort.js";
 
 const KILL_SWITCH_STOP_REASON = "governance-kill-switch";
+// Talk's own sentence for the same ending (agent-conversation.ts), prefixed with the
+// marker the Chat page strips, so the page shows it as written.
+const KILL_SWITCH_NOTICE = "⚠️ The agent was stopped by the emergency kill switch.";
 
 /**
  * Finds every in-flight run belonging to an agent.
@@ -124,6 +127,7 @@ export function installGovernanceAgentTerminator(resolveOps: () => ChatAbortOps 
           runId,
           sessionKey,
           stopReason: KILL_SWITCH_STOP_REASON,
+          notice: KILL_SWITCH_NOTICE,
         });
         if (aborted) {
           abortedRunIds.push(runId);

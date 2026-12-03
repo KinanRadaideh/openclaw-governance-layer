@@ -54,6 +54,7 @@ import {
   type ChatAccount,
   type ChatAttachmentFact,
   chatAccountForConversation,
+  takeChatFirstMessageFiles,
   takeChatRunNote,
 } from "./chat-account-runs.js";
 import { loadLedgerKey } from "./ledger-key.js";
@@ -294,7 +295,10 @@ export async function recordHostPrompt(input: HostPromptRecord): Promise<void> {
       : undefined;
     const account =
       note?.account ?? (person ? chatAccountForConversation(input.sessionKey) : undefined);
-    const prompt = describePrompt(input, channel, key, account, note?.attachments);
+    // A chat's first message sent with + carries its files under the conversation (T47 6l).
+    const files =
+      note?.attachments ?? (person ? takeChatFirstMessageFiles(input.sessionKey) : undefined);
+    const prompt = describePrompt(input, channel, key, account, files);
     await recordAdminAction(groupId ?? INSTALLATION_LEDGER_GROUP, {
       actor: account ? { name: account.name, role: account.role } : HOST_PROMPT_ACTOR,
       action: ADMIN_ACTIONS.agentPrompt,

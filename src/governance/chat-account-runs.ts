@@ -44,13 +44,22 @@ const runs = new Map<string, RunNote>();
 const conversations = new Map<string, { account: ChatAccount; at: number }>();
 /** Who pressed Stop in a conversation, read by the result entry of the run that stopped. */
 const cancels = new Map<string, { account: ChatAccount; at: number }>();
+/**
+ * Files of a conversation's first message sent with `sessions.create` (a chat started with +),
+ * whose run id the Gateway makes up past the gate, so they are noted by conversation instead
+ * (T47 6l, 2026-12-03). Read once, by that message's prompt entry.
+ */
+const firstMessageFiles = new Map<
+  string,
+  { at: number; attachments: readonly ChatAttachmentFact[] }
+>();
 
 function conversationId(sessionKey: string): string {
   return sessionKey.trim().toLowerCase();
 }
 
 function prune(now: number): void {
-  for (const map of [runs, conversations, cancels]) {
+  for (const map of [runs, conversations, cancels, firstMessageFiles]) {
     const ttl = map === conversations ? CONVERSATION_TTL_MS : TTL_MS;
     for (const [id, entry] of map) {
       if (now - entry.at > ttl) {
@@ -88,6 +97,10 @@ export function noteChatAccountRun(
     if (conversation) {
       conversations.delete(conversation);
       conversations.set(conversation, { account, at: now });
+      if (!id && attachments.length > 0) {
+        firstMessageFiles.delete(conversation);
+        firstMessageFiles.set(conversation, { at: now, attachments });
+      }
     }
   }
   prune(now);
@@ -146,6 +159,17 @@ export function takeChatRunNote(
   };
 }
 
+/** The files noted for conversation `sessionKey`'s first message (`sessions.create`); read once. */
+export function takeChatFirstMessageFiles(
+  sessionKey: string | undefined,
+  now = Date.now(),
+): readonly ChatAttachmentFact[] | undefined {
+  const id = sessionKey ? conversationId(sessionKey) : "";
+  const entry = firstMessageFiles.get(id);
+  firstMessageFiles.delete(id);
+  return entry && now - entry.at <= TTL_MS ? entry.attachments : undefined;
+}
+
 /** The account that started run `runId` from the Chat page, if one was noted; read once. */
 export function takeChatAccountRun(
   runId: string | undefined,
@@ -158,5 +182,6 @@ export function takeChatAccountRun(
 export function resetChatAccountRuns(): void {
   runs.clear();
   conversations.clear();
+  firstMessageFiles.clear();
   cancels.clear();
 }

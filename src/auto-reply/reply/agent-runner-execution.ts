@@ -21,6 +21,7 @@ import { isAgentRunRestartAbortReason } from "../../agents/run-termination.js";
 import { createAgentPatchedSessionModelRunGuard } from "../../agents/session-model-auto-revert.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import { logVerbose } from "../../globals.js";
+import { forgetAgentIntent } from "../../governance/agent-intent.js";
 import { recordHostPrompt } from "../../governance/host-prompt-audit.js";
 import {
   captureAgentRunLifecycleGeneration,
@@ -503,6 +504,11 @@ export async function executeAgentTurn(params: AgentTurnParams): Promise<AgentTu
   // their turns here, not through `agentCommandInternal`, so before this call the ledger
   // never learned what started them. Once per turn, before retries and model fallback,
   // and awaited for the same reason as there: a turn the trail cannot record does not run.
+  // Finding 273's clearing, as `agentCommandInternal` does it: the intent standing for this
+  // conversation is the previous turn's, so a tool call this turn would otherwise be filed
+  // with what the agent said last time (T47 6l.9: a `sleep 400` read "Agent said: Here is
+  // a new tale…", the story the kill switch had stopped).
+  forgetAgentIntent(executionParams.sessionKey ?? executionParams.followupRun.run.sessionKey);
   await recordHostPrompt({
     agentId: executionParams.followupRun.run.agentId,
     message: executionParams.commandBody,

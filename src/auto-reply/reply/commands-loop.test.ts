@@ -130,8 +130,23 @@ describe("loop command", () => {
     const params = buildLoopParams("/loop 5m check ci");
     params.command.senderIsOwner = false;
 
-    expect(await handleLoopCommand(params, true)).toEqual({ shouldContinue: false });
+    // OpenClaw's own Chat page says so, rather than falling through to "No reply was generated…
+    // temporary model failure" (T47 6l.17).
+    expect(await handleLoopCommand(params, true)).toEqual({
+      shouldContinue: false,
+      reply: { text: "You are not authorized to use this command." },
+    });
     expect(rewrittenBody(params)).toBe("/loop 5m check ci");
+  });
+
+  it("stays silent to a non-owner on a public channel", async () => {
+    const params = buildLoopParams("/loop help");
+    params.command.senderIsOwner = false;
+    params.command.channel = "discord";
+    params.command.surface = "discord";
+    Object.assign(params.ctx, { Provider: "discord", Surface: "discord" });
+
+    expect(await handleLoopCommand(params, true)).toEqual({ shouldContinue: false });
   });
 
   it("rejects intervals below 30 seconds", async () => {

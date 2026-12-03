@@ -455,7 +455,13 @@ export async function switchChatModel(
       return true;
     } catch (err) {
       if (ownsModelOverride()) {
-        setChatError(host, `Failed to set model: ${String(err)}`, true);
+        // The refusal's own words, without the class name (T47 6l.16): "Failed to set model:
+        // GatewayRequestError: Each agent answers…" put a programmer's term in front of a sentence.
+        setChatError(
+          host,
+          `Failed to set model: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        );
       }
       return false;
     } finally {

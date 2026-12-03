@@ -349,7 +349,10 @@ async function executeModel(
     };
   } catch (err) {
     return {
-      content: t("chat.commandResults.model.setFailed", { error: String(err) }),
+      // The refusal's own words, without "GatewayRequestError:" in front (T47 6l.16).
+      content: t("chat.commandResults.model.setFailed", {
+        error: err instanceof Error ? err.message : String(err),
+      }),
       failed: true,
     };
   }

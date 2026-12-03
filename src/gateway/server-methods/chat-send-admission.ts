@@ -15,7 +15,12 @@ import {
 import { getAgentEventLifecycleGeneration } from "../../infra/agent-events.js";
 import { claimAgentRunContext, clearAgentRunContext } from "../../infra/agent-run-registry.js";
 import { beginSessionWorkAdmission } from "../../sessions/session-lifecycle-admission.js";
-import { registerChatAbortController, resolveChatRunExpiresAtMs } from "../chat-abort.js";
+import {
+  abortChatRunById,
+  registerChatAbortController,
+  resolveChatRunExpiresAtMs,
+} from "../chat-abort.js";
+import { watchGovernedChatTurn } from "../governance-chat-stop.js";
 import { PENDING_CHAT_SEND_DEDUPE_PREFIX, type DedupeEntry } from "../server-shared.js";
 import { loadSessionEntry } from "../session-utils.js";
 import { formatForLog } from "../ws-log.js";
@@ -25,6 +30,7 @@ import {
   readPreRegisteredRun,
   writePreRegisteredChatAbort,
 } from "./chat-abort-authorization.js";
+import { createChatAbortOps } from "./chat-abort-runtime.js";
 import { resolveChatSendOriginatingRoute } from "./chat-origin-routing.js";
 import {
   hasRestartRecoveryTerminalRun,
@@ -460,7 +466,24 @@ export async function admitChatSend(params: {
     };
   };
   let releaseGatewayRootContinuation: (() => void) | undefined;
+  // A governance account's Chat turn keeps Talk's time limit and is closed when stopped.
+  const governedTurn = watchGovernedChatTurn({
+    client,
+    timeoutMs,
+    signal: activeRunAbort.controller.signal,
+    readReplySoFar: () => context.chatRunState.resolveBuffer(clientRunId).text,
+    stopReason: () => activeRunAbort.entry?.abortStopReason,
+    stopForTimeout: (notice) =>
+      abortChatRunById(createChatAbortOps(context), {
+        runId: clientRunId,
+        sessionKey,
+        stopReason: "timeout",
+        notice,
+      }),
+    turn: { agentId, sessionKey, runId: clientRunId },
+  });
   const cleanupAdmittedRun: typeof activeRunAbort.cleanup = (options) => {
+    governedTurn.disarm();
     activeRunAbort.cleanup(options);
     releaseInitialGatewayWorkAdmission();
     releaseGatewayRootContinuation?.();
@@ -525,6 +548,7 @@ export async function admitChatSend(params: {
       rejectSessionRoutingChanged,
       retainGatewayWorkAdmission,
       restartSafeAdmission,
+      settleGovernedTurn: governedTurn.settle,
       setReleaseGatewayRootContinuation: (release: (() => void) | undefined) => {
         releaseGatewayRootContinuation = release;
       },

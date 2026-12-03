@@ -85,7 +85,8 @@ export function createChatSendDispatchErrorLifecycle(params: {
   admission: Pick<
     AdmittedChatSend,
     "activeRunAbort" | "cleanupAdmittedRun" | "lifecycleGeneration" | "restartSafeAdmission"
-  >;
+  > &
+    Partial<Pick<AdmittedChatSend, "settleGovernedTurn">>;
   context: GatewayRequestContext;
   isQueuedFollowupEnqueued: () => boolean;
   persistUserTurnTranscript: () => Promise<unknown>;
@@ -349,5 +350,20 @@ export function createChatSendDispatchErrorLifecycle(params: {
       .finally(() => releaseDispatchErrorRoot?.());
   };
 
-  return { finalize, handleError };
+  // A governance account's Chat turn settles before cleanup: its time limit is
+  // disarmed and, if it was stopped, its turn is closed (T47 6l.9, 6l.23).
+  const settleGovernedTurn = async () => {
+    await admission.settleGovernedTurn?.();
+  };
+  return {
+    finalize,
+    handleError: async (err: unknown) => {
+      try {
+        await handleError(err);
+      } finally {
+        await settleGovernedTurn();
+      }
+    },
+    settleGovernedTurn,
+  };
 }

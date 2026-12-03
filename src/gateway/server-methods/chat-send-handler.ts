@@ -720,7 +720,7 @@ export async function handleChatSend(
           });
         }
       })
-      .catch(dispatchErrorLifecycle.handleError)
+      .then(dispatchErrorLifecycle.settleGovernedTurn, dispatchErrorLifecycle.handleError)
       .finally(dispatchErrorLifecycle.finalize);
   } catch (err) {
     await handleChatSendSetupError({

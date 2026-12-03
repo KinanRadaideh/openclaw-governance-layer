@@ -67,6 +67,50 @@ describe("createChatSendDispatchErrorLifecycle", () => {
     expect(removeChatRun).toHaveBeenCalledWith("run-1", "run-1", "agent:main:main");
   });
 
+  it("settles a governed Chat turn before cleanup, on success and on failure (T47 6l.23)", async () => {
+    const make = (settleGovernedTurn: () => Promise<void>) =>
+      createChatSendDispatchErrorLifecycle({
+        admission: {
+          activeRunAbort: { cleanup: vi.fn(), controller: new AbortController() } as never,
+          cleanupAdmittedRun: vi.fn(),
+          lifecycleGeneration: "test-generation",
+          restartSafeAdmission: undefined,
+          settleGovernedTurn,
+        },
+        context: {
+          agentRunSeq: new Map(),
+          broadcast: vi.fn(),
+          chatRunState: createChatRunState(),
+          dedupe: new Map(),
+          getRuntimeConfig: () => ({}),
+          logGateway: { warn: vi.fn() },
+          nodeSendToSession: vi.fn(),
+          removeChatRun: vi.fn(),
+        } as never,
+        isQueuedFollowupEnqueued: () => true,
+        persistUserTurnTranscript: vi.fn(),
+        session: {
+          agentId: "main",
+          backingSessionId: undefined,
+          cfg: {},
+          clientRunId: "run-1",
+          now: 1,
+          rawSessionKey: "agent:main:main",
+          sessionKey: "agent:main:main",
+        },
+        terminalizeRestartSafeAdmission: vi.fn(),
+        userTurnRecorder: { hasPersisted: () => false, isBlocked: () => false },
+      });
+
+    const onSuccess = vi.fn(async () => {});
+    await make(onSuccess).settleGovernedTurn();
+    expect(onSuccess).toHaveBeenCalledOnce();
+
+    const onFailure = vi.fn(async () => {});
+    await make(onFailure).handleError(new Error("stopped"));
+    expect(onFailure).toHaveBeenCalledOnce();
+  });
+
   it("preserves an explicitly aborted terminal when its dispatch later rejects", async () => {
     const runId = "explicit-abort-before-dispatch-rejection";
     const sessionKey = "agent:main:main";

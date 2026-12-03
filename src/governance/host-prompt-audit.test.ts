@@ -386,6 +386,7 @@ describe("a background prompt is recorded as a described fact (T75, decision B)"
 // ---------------------------------------------------------------------------
 
 const FUNNEL = new URL("../agents/agent-command.ts", import.meta.url);
+const CHAT_FUNNEL = new URL("../auto-reply/reply/agent-runner-execution.ts", import.meta.url);
 
 describe("the recorder is wired into the funnel every turn passes through", () => {
   it("is called from agent-command.ts", async () => {
@@ -408,6 +409,15 @@ describe("the recorder is wired into the funnel every turn passes through", () =
     const { GOVERNANCE_MESSAGE_CHANNEL } = await import("../utils/message-channel-constants.js");
     expect(GOVERNANCE_MESSAGE_CHANNEL).toBe("governance");
     expect(source).toContain("initialOpts.messageChannel !== GOVERNANCE_MESSAGE_CHANNEL");
+  });
+
+  it("clears the last turn's intent where OpenClaw's own chat starts a turn (T47 6l.9)", async () => {
+    // The Chat page, every channel and the heartbeat start turns in executeAgentTurn, not
+    // agentCommandInternal; without this a tool call is filed with the previous turn's words.
+    const source = await readFile(CHAT_FUNNEL, "utf8");
+    const forget = source.indexOf("forgetAgentIntent(executionParams.sessionKey");
+    expect(forget, "executeAgentTurn must clear the standing intent").toBeGreaterThan(-1);
+    expect(forget).toBeLessThan(source.indexOf("await recordHostPrompt({"));
   });
 
   it("does not record a raw model run as if it were somebody asking", async () => {

@@ -3,10 +3,10 @@
 // an Administrator or Root, every agent in the organisation. Ask OpenClaw is Root and
 // Administrators only. Conversations are private to each account, Administrators included.
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
   clearActiveSessionsSupplier,
@@ -18,6 +18,7 @@ import {
   resetChatAccountRuns,
   takeChatAccountRun,
   takeChatCancel,
+  takeChatFirstMessageFiles,
   takeChatRunNote,
 } from "../governance/chat-account-runs.js";
 import { lockedPromptRefusal } from "../governance/lockdown-wording.js";
@@ -31,6 +32,7 @@ import {
   chatTurnScopes,
   type GovernedChatClient,
   governChatRequest,
+  armGovernedChatTurnLimit,
   governedChatTurnTimeoutMs,
   isGovernedChatTurn,
   MODEL_IS_THE_AGENTS,
@@ -38,6 +40,7 @@ import {
   resolveGovernedChatAccount,
   SIGN_IN_FIRST,
 } from "./governance-chat-gate.js";
+import { watchGovernedChatStop } from "./governance-chat-stop.js";
 import {
   clientHasAdminScope,
   resolveAllowModelOverrideFromClient,
@@ -112,6 +115,22 @@ function filtered(outcome: Awaited<ReturnType<typeof gate>>, result: unknown): u
 }
 
 describe("nobody signed in to governance", () => {
+  it("passes a Gateway-internal client with no connection details (plugin subagent runs)", async () => {
+    // isGovernedChatTurn read `client.connect.client` and threw for such a client, failing
+    // the agent handler's owner check (found 2026-12-03 by agent.test.ts).
+    const internal = { governanceChatAccount: { accountId: "a" } } as never;
+    expect(isGovernedChatTurn(internal)).toBe(false);
+    expect(canReceiveGovernedChatEvent(internal, [own("agent-a")])).toBe(true);
+    expect(
+      await governChatRequest({
+        method: "chat.send",
+        params: send(own("agent-a")),
+        client: internal,
+        getConfig: () => cfg,
+      }),
+    ).toBeUndefined();
+  });
+
   it("refuses every agent request from the Chat page with 'sign in first'", async () => {
     expect(errorMessage(await gate("chat.send", send(own("agent-a"))))).toBe(SIGN_IN_FIRST);
     expect(errorMessage(await gate("agents.list", {}))).toBe(SIGN_IN_FIRST);
@@ -339,6 +358,63 @@ describe("conversations are private to each account", () => {
     expect(
       errorMessage(await gate("chat.send", send("agent:agent-a:chat-user:test"), client)),
     ).toContain("not one of user:test's");
+  });
+});
+
+describe("a new chat's first message, sent with sessions.create (T47 6l.4)", () => {
+  it("is refused for a locked agent, like any other message", async () => {
+    await lockAgent(groupId, "agent-a");
+    const token = await signedIn("user", ["agent-a"]);
+    expect(
+      errorMessage(
+        await gate("sessions.create", { agentId: "agent-a", message: "say hello" }, browser(token)),
+      ),
+    ).toBe(lockedPromptRefusal("agent-a"));
+  });
+
+  it("is noted under the account, with its files under the new conversation", async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    const outcome = await gate(
+      "sessions.create",
+      {
+        agentId: "agent-a",
+        message: "what does the file say?",
+        attachments: [
+          {
+            fileName: "notes.txt",
+            mimeType: "text/plain",
+            content: Buffer.from("hello").toString("base64"),
+          },
+        ],
+      },
+      browser(token),
+    );
+    const key = (outcome as { params?: { key?: string } }).params?.key ?? "";
+    expect(key.startsWith(`${own("agent-a")}:`)).toBe(true);
+    expect(chatAccountForConversation(key)).toEqual({ name: "UserTest", role: "user" });
+    expect(takeChatFirstMessageFiles(key)).toEqual([
+      {
+        declaredName: "notes.txt",
+        mimeType: "text/plain",
+        bytes: 5,
+        sha256: createHash("sha256").update("hello").digest("hex"),
+      },
+    ]);
+    // Read once.
+    expect(takeChatFirstMessageFiles(key)).toBeUndefined();
+  });
+
+  it("is refused when it asks for another model", async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    expect(
+      errorMessage(
+        await gate(
+          "sessions.create",
+          { agentId: "agent-a", message: "/model kimi-k2" },
+          browser(token),
+        ),
+      ),
+    ).toContain("The model cannot be changed from a conversation");
   });
 });
 
@@ -785,6 +861,28 @@ describe("Talk's limits on the Chat page", () => {
     expect(outcome && "error" in outcome).toBeFalsy();
   });
 
+  it("refuses a third answer started as a new chat with +, whose first message rides on sessions.create", async () => {
+    // T47 6l.4, 2026-12-03: three chats started with + all answered at once. The Gateway runs
+    // the first message of sessions.create through the chat.send handler directly, past the gate.
+    running(`${own("agent-a")}:one`, `${own("agent-a")}:two`);
+    const client = browser(await signedIn("user", ["agent-a"]));
+    const third = await gate(
+      "sessions.create",
+      { agentId: "agent-a", message: "write a long story, 3000 words. take your time" },
+      client,
+    );
+    expect(errorMessage(third)).toBe(
+      "You already have 2 prompts running. Wait for one to finish, or cancel it.",
+    );
+    const refused = (await tailLedger(groupId, 20)).filter(
+      (entry) => entry.resource === "prompt refused: account prompt limit reached",
+    );
+    expect(refused).toHaveLength(1);
+    // A new chat with no first message starts no answer, so the limit does not apply to it.
+    const empty = await gate("sessions.create", { agentId: "agent-a" }, client);
+    expect(empty && "error" in empty).toBeFalsy();
+  });
+
   it("ends a governed answer after five minutes at most", async () => {
     const client = browser(await signedIn("user", ["agent-a"]));
     await governChatRequest({
@@ -797,5 +895,99 @@ describe("Talk's limits on the Chat page", () => {
     expect(governedChatTurnTimeoutMs(client, 60_000)).toBe(60_000);
     const cli = { connect: { client: { id: "cli" } } } as GovernedChatClient;
     expect(governedChatTurnTimeoutMs(cli, 48 * 3_600_000)).toBe(48 * 3_600_000);
+  });
+
+  it("stops a governed answer when its time is up, and only a governed one (T47 6l.9)", async () => {
+    const client = browser(await signedIn("user", ["agent-a"]));
+    await governChatRequest({
+      method: "chat.send",
+      params: send(own("agent-a")),
+      client,
+      getConfig: () => cfg,
+    });
+    vi.useFakeTimers();
+    try {
+      const stop = vi.fn();
+      armGovernedChatTurnLimit(client, 300_000, stop);
+      vi.advanceTimersByTime(299_999);
+      expect(stop).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(stop).toHaveBeenCalledTimes(1);
+
+      const disarmed = vi.fn();
+      armGovernedChatTurnLimit(client, 300_000, disarmed)();
+      const cliStop = vi.fn();
+      const cli = { connect: { client: { id: "cli" } } } as GovernedChatClient;
+      armGovernedChatTurnLimit(cli, 300_000, cliStop);
+      vi.advanceTimersByTime(600_000);
+      expect(disarmed).not.toHaveBeenCalled();
+      expect(cliStop).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a stopped governed turn so the next message does not carry it back (T47 6l.23)", async () => {
+    const client = browser(await signedIn("user", ["agent-a"]));
+    await governChatRequest({
+      method: "chat.send",
+      params: send(own("agent-a")),
+      client,
+      getConfig: () => cfg,
+    });
+    const turn = { agentId: "agent-a", sessionKey: own("agent-a"), runId: "run-1" };
+    let buffer = "Here is a new tale";
+    const watch = (who: GovernedChatClient, controller: AbortController, reason?: string) => {
+      const close = vi.fn(async () => true);
+      const settle = watchGovernedChatStop({
+        client: who,
+        signal: controller.signal,
+        readReplySoFar: () => buffer,
+        stopReason: () => reason,
+        close,
+      });
+      return { close, settle };
+    };
+
+    // Stopped (kill switch, time limit, Stop): closed with what had streamed at the stop,
+    // although the abort clears the buffer before the turn settles.
+    const stopped = new AbortController();
+    const killed = watch(client, stopped, "governance-kill-switch");
+    stopped.abort();
+    buffer = "";
+    await killed.settle(turn);
+    expect(killed.close).toHaveBeenCalledWith({ ...turn, replySoFar: "Here is a new tale" });
+
+    // Nothing else changes: a finished turn, a restart (recovery resumes it) and a
+    // non-governance client are left as they were.
+    const finished = watch(client, new AbortController());
+    await finished.settle(turn);
+    const restarting = new AbortController();
+    const restart = watch(client, restarting, "restart");
+    restarting.abort();
+    await restart.settle(turn);
+    const cliStopped = new AbortController();
+    const cli = watch({ connect: { client: { id: "cli" } } } as GovernedChatClient, cliStopped);
+    cliStopped.abort();
+    await cli.settle(turn);
+    expect(finished.close).not.toHaveBeenCalled();
+    expect(restart.close).not.toHaveBeenCalled();
+    expect(cli.close).not.toHaveBeenCalled();
+  });
+
+  it("closes the stopped turn where the Chat page's turn settles (T47 6l.23)", async () => {
+    // The kill switch, the time limit and the sweep all stop a turn through its abort
+    // signal; the one place every stop passes is the end of chat.send's dispatch.
+    const source = (file: string) =>
+      readFile(new URL(`./server-methods/${file}`, import.meta.url), "utf8");
+    const admission = await source("chat-send-admission.ts");
+    expect(admission).toMatch(
+      /watchGovernedChatTurn\(\{[^}]*signal: activeRunAbort\.controller\.signal/,
+    );
+    expect(admission).toMatch(/cleanupAdmittedRun[^{]*\{\s*governedTurn\.disarm\(\);/);
+    expect(admission).toMatch(/settleGovernedTurn: governedTurn\.settle,/);
+    expect(await source("chat-send-handler.ts")).toMatch(
+      /\.then\(dispatchErrorLifecycle\.settleGovernedTurn, dispatchErrorLifecycle\.handleError\)\s*\.finally\(dispatchErrorLifecycle\.finalize\)/,
+    );
   });
 });

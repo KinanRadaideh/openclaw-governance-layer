@@ -83,6 +83,26 @@ const AGENT_METHODS = new Set(["agent", "agent.wait", "agents.list"]);
 /** Methods whose message starts an agent turn. */
 const TURN_METHODS = new Set(["chat.send", "sessions.send", "agent"]);
 
+/**
+ * True when a request starts an answer: a turn method, or `sessions.create` carrying the new
+ * conversation's first message, which the Gateway runs through the `chat.send` handler
+ * directly, past this gate (T47 6l.4, 2026-12-03: a chat started with + ran its first message
+ * without the account limit, the lock check or the account note).
+ */
+function startsTurn(method: string, params: unknown): boolean {
+  if (TURN_METHODS.has(method)) {
+    return true;
+  }
+  if (method !== "sessions.create" || !params || typeof params !== "object") {
+    return false;
+  }
+  const record = params as { message?: unknown; attachments?: unknown };
+  return (
+    (typeof record.message === "string" && record.message.trim() !== "") ||
+    (Array.isArray(record.attachments) && record.attachments.length > 0)
+  );
+}
+
 export const SIGN_IN_FIRST =
   "Sign in to Governance first. Open Settings, then Governance, and sign in with your account: the agents you can talk to here depend on it.";
 
@@ -91,7 +111,8 @@ export type GovernedChatAccount = { segment: string; role: GovernanceRole };
 
 /** What the gate reads from, and notes on, a Gateway connection. */
 export type GovernedChatClient = {
-  connect: { client?: { id?: string | null } | null };
+  /** Absent on a Gateway-internal client, such as a plugin subagent run (T47 6l). */
+  connect?: { client?: { id?: string | null } | null };
   governanceSessionToken?: string;
   governanceChatAccount?: GovernedChatAccount;
 };
@@ -111,7 +132,7 @@ export function isGovernedChatClient(client: { id?: string | null } | undefined 
 export function isGovernedChatTurn(client: GovernedChatClient | null | undefined): boolean {
   return Boolean(
     client &&
-    isGovernedChatClient(client.connect.client) &&
+    isGovernedChatClient(client.connect?.client) &&
     client.governanceChatAccount &&
     !isUnconfiguredTestRun(),
   );
@@ -125,6 +146,28 @@ export function governedChatTurnTimeoutMs(
   return isGovernedChatTurn(client) && !(timeoutMs > 0 && timeoutMs <= PROMPT_TIMEOUT_MS)
     ? PROMPT_TIMEOUT_MS
     : timeoutMs;
+}
+
+/** Talk's sentence for a turn that ran out of time (`agent-conversation.ts`), marked for the Chat page. */
+export const GOVERNED_TURN_TIMEOUT_NOTICE = `⚠️ The prompt ran longer than ${Math.round(PROMPT_TIMEOUT_MS / 60_000)} minutes and was stopped.`;
+
+/**
+ * Stops a governed Chat turn when its time is up, as Talk's own timer does (`prompt-runs.ts`).
+ * The limit above only set when the Gateway's sweep may reap the run: a minute's grace plus the
+ * sweep's interval later, and recorded as a cancel (T47 6l.9: cut at 6 min 48 s, "run cancelled
+ * after 0 chars"). Returns the disarm; a turn that is not governed gets no timer.
+ */
+export function armGovernedChatTurnLimit(
+  client: GovernedChatClient | null | undefined,
+  timeoutMs: number,
+  stop: () => void,
+): () => void {
+  if (!isGovernedChatTurn(client) || !(timeoutMs > 0)) {
+    return () => {};
+  }
+  const timer = setTimeout(stop, timeoutMs);
+  timer.unref?.();
+  return () => clearTimeout(timer);
 }
 
 /** The Gateway scopes a turn carries: a governed Chat turn's lose `operator.admin`. */
@@ -229,10 +272,14 @@ function asksForModelChange(method: string, params: unknown, cfg: OpenClawConfig
     return false;
   }
   const record = params as Record<string, unknown>;
-  if (method === "sessions.patch" || method === "sessions.create") {
-    return typeof record.model === "string" && record.model.trim() !== "";
+  if (
+    (method === "sessions.patch" || method === "sessions.create") &&
+    typeof record.model === "string" &&
+    record.model.trim() !== ""
+  ) {
+    return true;
   }
-  if (!TURN_METHODS.has(method) || typeof record.message !== "string") {
+  if (!startsTurn(method, params) || typeof record.message !== "string") {
     return false;
   }
   if (!record.message.includes("/")) {
@@ -382,7 +429,7 @@ export function canReceiveGovernedChatEvent(
   client: GovernedChatClient,
   sessionKeys: readonly string[],
 ): boolean {
-  if (!isGovernedChatClient(client.connect.client) || isUnconfiguredTestRun()) {
+  if (!isGovernedChatClient(client.connect?.client) || isUnconfiguredTestRun()) {
     return true;
   }
   const account = client.governanceChatAccount;
@@ -541,7 +588,7 @@ export async function governChatRequest(input: {
 }): Promise<ChatGateOutcome> {
   const { method, client } = input;
   let params = input.params;
-  if (!client || !isGovernedChatClient(client.connect.client)) {
+  if (!client || !isGovernedChatClient(client.connect?.client)) {
     return undefined;
   }
   // A process that never asked to be governed (a test with no governance directory) is not
@@ -615,7 +662,8 @@ export async function governChatRequest(input: {
   if (keys.some((key) => !ownsSessionKey(key, segment))) {
     return { error: refusal(notYourConversation(session)) };
   }
-  if (TURN_METHODS.has(method) && keys.length === 0) {
+  const turn = startsTurn(method, params);
+  if (turn && keys.length === 0) {
     // With no conversation named, the host would run the turn in the agent's shared main
     // conversation, which belongs to nobody here.
     return { error: refusal(notYourConversation(session)) };
@@ -624,7 +672,7 @@ export async function governChatRequest(input: {
   // page's own conversation refuses it (2026-12-02, T47 6k, found by Mohammad: a locked agent
   // still talked here, and only its actions were refused). Same sentence, same ledger entry.
   // The lock is read from the agent's own group, as the tool gate reads it (`resolveAgentGroup`).
-  if (TURN_METHODS.has(method)) {
+  if (turn) {
     for (const agentId of named) {
       const agentGroup = await resolveAgentGroup(agentId);
       if (!agentGroup || !(await loadPolicy(agentGroup)).lockedAgents.includes(agentId)) {
@@ -644,7 +692,7 @@ export async function governChatRequest(input: {
   // Talk's limits (`prompt-runs.ts`): at most two answers running for one account and six in
   // all. A message to a conversation that is already answering waits behind it instead, so it
   // takes no new slot (T47 6k, 2026-12-03).
-  if (TURN_METHODS.has(method)) {
+  if (turn) {
     const full = chatCapacityRefusal(segment, keys);
     if (full) {
       const agentId = named[0];
@@ -672,7 +720,7 @@ export async function governChatRequest(input: {
   // A message that will start a turn: the ledger entry for that turn names this account. The
   // turn's run id is the request's idempotency key on these methods.
   // Also under the conversation, which a queued message keeps when its run id changes.
-  if (TURN_METHODS.has(method)) {
+  if (turn) {
     const runId = idempotencyKeyOf(params) ?? "";
     noteChatAccountRun(
       runId,

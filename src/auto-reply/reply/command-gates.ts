@@ -2,6 +2,7 @@
 import { isCommandFlagEnabled, type CommandFlagKey } from "../../config/commands.flags.js";
 import { logVerbose } from "../../globals.js";
 import { redactIdentifier } from "../../logging/redact-identifier.js";
+import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import { isNativeCommandTurn, resolveCommandTurnContext } from "../command-turn-context.js";
 import type { ReplyPayload } from "../types.js";
 import type {
@@ -89,7 +90,14 @@ export function rejectNonOwnerCommand(
   logVerbose(
     `Ignoring ${commandLabel} from non-owner sender: ${redactIdentifier(params.command.senderId)}`,
   );
-  if (isNativeCommandTurn(resolveCommandTurnContext(params.ctx))) {
+  // Silence keeps a public channel from learning which commands exist. OpenClaw's own Chat page
+  // is not one: its sender is a signed-in operator, and silence there ended in the turn's
+  // "No reply was generated … temporary model failure - please try again" fallback, which
+  // reads as a fault to retry (T47 6l.17: `/loop help` from Root and Admin1).
+  if (
+    isNativeCommandTurn(resolveCommandTurnContext(params.ctx)) ||
+    isInternalMessageChannel(params.command.channel)
+  ) {
     return buildNativeCommandGateReply("You are not authorized to use this command.");
   }
   return { shouldContinue: false };

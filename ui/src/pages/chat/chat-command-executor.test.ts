@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import type { GatewayBrowserClient } from "../../api/gateway.ts";
+import { type GatewayBrowserClient, GatewayRequestError } from "../../api/gateway.ts";
 import type { GatewaySessionRow, SessionsListResult } from "../../api/types.ts";
 import type { ApplicationGatewaySnapshot } from "../../app/gateway.ts";
 import { t } from "../../i18n/index.ts";
@@ -564,6 +564,31 @@ describe("executeSlashCommand directives", () => {
       kind: "qualified",
       value: "openai/gpt-5-mini",
     });
+  });
+
+  it("shows a refused /model change in the refusal's own words (T47 6l.16)", async () => {
+    const refusal =
+      "Each agent answers with its own configured model, as it does on the Governance page. The model cannot be changed from a conversation.";
+    const request = vi.fn(async (method: string, _payload?: unknown) => {
+      if (method === "sessions.patch") {
+        throw new GatewayRequestError({ code: "INVALID_REQUEST", message: refusal });
+      }
+      if (method === "models.list") {
+        return { models: createModelCatalog(OPENAI_GPT5_MINI_MODEL) };
+      }
+      throw new Error(`unexpected method: ${method}`);
+    });
+
+    const result = await executeSlashCommand(
+      { request } as unknown as GatewayBrowserClient,
+      "main",
+      "model",
+      "gpt-5-mini",
+      { chatModelCatalog: [{ id: "gpt-5-mini", name: "gpt-5-mini", provider: "openai" }] },
+    );
+
+    expect(result.failed).toBe(true);
+    expect(result.content).toBe(`Failed to set model: ${refusal}`);
   });
 
   it("passes selected-agent scope for global model changes", async () => {

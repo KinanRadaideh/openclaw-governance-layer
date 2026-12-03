@@ -115,6 +115,19 @@ describe("a Chat turn's result in the ledger", () => {
     ]);
   });
 
+  it("records a run its time limit stopped as Talk does, not as a cancel (T47 6l.9)", async () => {
+    observeChatEvent({
+      runId: "msg-1",
+      sessionKey: CONVERSATION,
+      state: "aborted",
+      stopReason: "timeout",
+      message: reply("part"),
+    });
+    expect(await resultEntries(1)).toEqual([
+      [ADMIN_ACTIONS.agentPromptResult, "UserTest", "deny", "run timeout after 4 chars"],
+    ]);
+  });
+
   it("records nothing for a conversation no governance account sent in, or a turn still running", async () => {
     observeChatEvent({ runId: "x", sessionKey: `agent:${AGENT}:main`, state: "final" });
     observeChatEvent({ runId: "y", sessionKey: CONVERSATION, state: "delta" });
