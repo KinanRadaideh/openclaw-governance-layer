@@ -11,6 +11,7 @@ import { measureDiagnosticsTimelineSpanSync } from "../../infra/diagnostics-time
 import { isIncognitoSessionKey } from "../../routing/session-key.js";
 import { resolveMissingAgentHarnessSessionError } from "../../sessions/agent-harness-session-key.js";
 import { isBrowserOperatorUiClient } from "../../utils/message-channel.js";
+import { governedChatTurnTimeoutMs } from "../governance-chat-gate.js";
 import { pendingChatSendDedupeKey } from "../server-shared.js";
 import {
   loadSessionEntry,
@@ -151,7 +152,11 @@ export function prepareChatSendSession(params: {
   const resolvedSessionAuthProvider = resolveProviderIdForAuth(resolvedSessionModel.provider, {
     config: cfg,
   });
-  const timeoutMs = resolveAgentTimeoutMs({ cfg, overrideMs: p.timeoutMs });
+  // A Chat turn under a governance account ends after Talk's five minutes, as Talk's does (T47 6k).
+  const timeoutMs = governedChatTurnTimeoutMs(
+    client,
+    resolveAgentTimeoutMs({ cfg, overrideMs: p.timeoutMs }),
+  );
   const now = Date.now();
   const restartSafeRequest = createRestartSafeChatRequest({
     cfg,

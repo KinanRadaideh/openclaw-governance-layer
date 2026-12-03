@@ -510,6 +510,7 @@ export async function executeAgentTurn(params: AgentTurnParams): Promise<AgentTu
       executionParams.followupRun.run.messageProvider ??
       executionParams.followupRun.originatingChannel,
     runId,
+    messageId: executionParams.followupRun.messageId,
     sessionKey: executionParams.sessionKey ?? executionParams.followupRun.run.sessionKey,
     provenance: executionParams.followupRun.run.inputProvenance,
     ...(executionParams.isHeartbeat

@@ -12,6 +12,7 @@ import {
   type OffloadedRef,
   persistInboundImagesForTranscript,
 } from "../chat-attachments.js";
+import { chatTurnScopes } from "../governance-chat-gate.js";
 import { isAcpBridgeClient } from "./chat-origin-routing.js";
 import type { AdmittedChatSend } from "./chat-send-admission.js";
 import type { prepareChatSendAttachments } from "./chat-send-attachments.js";
@@ -189,7 +190,7 @@ function buildChatSendMessageContext(params: {
           SenderUsername: params.clientInfo?.displayName,
         }
       : {}),
-    GatewayClientScopes: params.client?.connect?.scopes ?? [],
+    GatewayClientScopes: chatTurnScopes(params.client),
     GatewayClientCaps: params.client?.connect?.caps ?? [],
     GatewayRunToolBindings: params.toolBindings,
   };

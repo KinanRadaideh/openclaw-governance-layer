@@ -2,16 +2,23 @@
 // rule): nobody signed in, no agent and "sign in first"; a Viewer, none; a User, their own;
 // an Administrator or Root, every agent in the organisation. Ask OpenClaw is Root and
 // Administrators only. Conversations are private to each account, Administrators included.
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import {
+  clearActiveSessionsSupplier,
+  registerActiveSessionsSupplier,
+} from "../governance/active-sessions.js";
 import { tailLedger } from "../governance/audit-ledger.js";
 import {
   chatAccountForConversation,
   resetChatAccountRuns,
   takeChatAccountRun,
+  takeChatCancel,
+  takeChatRunNote,
 } from "../governance/chat-account-runs.js";
 import { lockedPromptRefusal } from "../governance/lockdown-wording.js";
 import { lockAgent, unlockAgent } from "../governance/policy-store.js";
@@ -19,13 +26,23 @@ import type { GovernanceRole } from "../governance/roles.js";
 import { issueSession, revokeSession } from "../governance/session-tokens.js";
 import { seedGroupWithAgents } from "../governance/test-group.js";
 import {
+  attachmentFacts,
   canReceiveGovernedChatEvent,
+  chatTurnScopes,
   type GovernedChatClient,
   governChatRequest,
+  governedChatTurnTimeoutMs,
+  isGovernedChatTurn,
+  MODEL_IS_THE_AGENTS,
   ownsSessionKey,
   resolveGovernedChatAccount,
   SIGN_IN_FIRST,
 } from "./governance-chat-gate.js";
+import {
+  clientHasAdminScope,
+  resolveAllowModelOverrideFromClient,
+} from "./server-methods/agent-handler-helpers.js";
+import { hasGatewayAdminScope } from "./server-methods/chat-origin-routing.js";
 import type { GatewayRequestHandler } from "./server-methods/types.js";
 
 const cfg = {} as OpenClawConfig;
@@ -317,9 +334,17 @@ describe("a locked-down agent (2026-12-02, T47 6k)", () => {
   it("leaves reading the conversation alone, and the account's other agents", async () => {
     await lockAgent(groupId, "agent-a");
     const token = await signedIn("administrator");
+    // Reading is not refused; its only change is the secret masking Talk applies too (T47 6k).
+    const reading = await gate(
+      "chat.history",
+      { sessionKey: own("agent-a", "admin1") },
+      browser(token),
+    );
+    expect(reading && "error" in reading).toBeFalsy();
+    const history = { messages: [{ role: "assistant", content: "hello" }] };
     expect(
-      await gate("chat.history", { sessionKey: own("agent-a", "admin1") }, browser(token)),
-    ).toBeUndefined();
+      reading && "filterResult" in reading ? reading.filterResult?.(history) : history,
+    ).toEqual(history);
     expect(await gate("chat.send", send(own("agent-b", "admin1")), browser(token))).toBeUndefined();
   });
 
@@ -509,5 +534,233 @@ describe("the Gateway dispatcher applies the gate", () => {
     const { reached, responses } = await dispatch(undefined, { key: own("agent-a") });
     expect(reached).toEqual([]);
     expect(responseError(responses)).toBe(SIGN_IN_FIRST);
+  });
+});
+
+// T47 6k (Mohammad, 2026-12-03): UserTest ran the owner-only `/loop help` from the Chat page,
+// because the browser's Gateway connection carries `operator.admin` and a chat turn counted that
+// as the machine's owner. The governance page's Talk never runs a prompt as the owner.
+describe("a Chat turn under a governance account is never the owner's", () => {
+  const withScopes = (client: GovernedChatClient, scopes: string[]) =>
+    Object.assign(client, { connect: { ...client.connect, scopes } }) as GovernedChatClient & {
+      connect: { scopes: string[] };
+    };
+
+  for (const role of ["user", "root"] as const) {
+    it(`drops the owner and admin standing for ${role}`, async () => {
+      const token = await signedIn(role, ["agent-a"]);
+      const client = withScopes(browser(token), ["operator.admin", "operator.write"]);
+      const account = NAMES[role]!.toLowerCase();
+      const outcome = await governChatRequest({
+        method: "chat.send",
+        params: send(own("agent-a", account)),
+        client,
+        getConfig: () => cfg,
+      });
+      expect(outcome && "error" in outcome).toBeFalsy();
+      expect(isGovernedChatTurn(client)).toBe(true);
+      expect(hasGatewayAdminScope(client as never)).toBe(false);
+      expect(clientHasAdminScope(client as never)).toBe(false);
+      expect(resolveAllowModelOverrideFromClient(client as never)).toBe(false);
+      expect(chatTurnScopes(client)).toEqual(["operator.write"]);
+    });
+  }
+
+  it("leaves every other connection as it was", () => {
+    const cli = {
+      connect: { client: { id: "cli" }, scopes: ["operator.admin", "operator.write"] },
+    } as GovernedChatClient & { connect: { scopes: string[] } };
+    expect(isGovernedChatTurn(cli)).toBe(false);
+    expect(hasGatewayAdminScope(cli as never)).toBe(true);
+    expect(clientHasAdminScope(cli as never)).toBe(true);
+    expect(chatTurnScopes(cli)).toEqual(["operator.admin", "operator.write"]);
+    // A Chat connection nobody has signed in on is refused before any turn; its scopes are untouched.
+    const unsigned = withScopes(browser(), ["operator.admin"]);
+    expect(isGovernedChatTurn(unsigned)).toBe(false);
+    expect(chatTurnScopes(unsigned)).toEqual(["operator.admin"]);
+  });
+});
+
+// Talk runs every prompt on the agent's configured model; so does the Chat page (T47 6k,
+// 2026-12-03): the picker and a typed `/model` are refused, nothing else is.
+describe("the model is the agent's own", () => {
+  const judge = async (method: string, params: Record<string, unknown>, config = cfg) =>
+    governChatRequest({
+      method,
+      params,
+      client: browser(await signedIn("root")),
+      getConfig: () => config,
+    });
+  const refusedWith = (outcome: Awaited<ReturnType<typeof judge>>) =>
+    outcome && "error" in outcome ? outcome.error.message : undefined;
+  const mine = own("agent-a", "root");
+
+  it("refuses the picker's change and a typed /model with a name", async () => {
+    expect(
+      refusedWith(await judge("sessions.patch", { key: mine, model: "moonshot/kimi-k2" })),
+    ).toBe(MODEL_IS_THE_AGENTS);
+    expect(
+      refusedWith(await judge("chat.send", { ...send(mine), message: "/model kimi-k2" })),
+    ).toBe(MODEL_IS_THE_AGENTS);
+    expect(
+      refusedWith(
+        await judge("chat.send", { ...send(mine), message: "hi\n/model openai/gpt-5 now" }),
+      ),
+    ).toBe(MODEL_IS_THE_AGENTS);
+  });
+
+  it("refuses a configured model shortcut", async () => {
+    const withAlias = {
+      agents: { defaults: { models: { "moonshot/kimi-k2": { alias: "kimi" } } } },
+    } as unknown as OpenClawConfig;
+    expect(
+      refusedWith(await judge("chat.send", { ...send(mine), message: "/kimi hello" }, withAlias)),
+    ).toBe(MODEL_IS_THE_AGENTS);
+  });
+
+  it("lets everything else through", async () => {
+    for (const [method, params] of [
+      ["sessions.patch", { key: mine, label: "Notes" }],
+      ["sessions.patch", { key: mine, model: null }],
+      ["chat.send", { ...send(mine), message: "/model" }],
+      ["chat.send", { ...send(mine), message: "what model are you? see /docs/model" }],
+      ["chat.send", { ...send(mine), message: "hello" }],
+    ] as const) {
+      expect(refusedWith(await judge(method, params)), `${method} ${JSON.stringify(params)}`).toBe(
+        undefined,
+      );
+    }
+  });
+});
+
+// Talk records the files a prompt carried and who cancelled it; so does the Chat page (T47 6k).
+describe("files and Stop on the Chat page", () => {
+  it("notes each file's name, type, size and fingerprint with the message, never its content", async () => {
+    const client = browser(await signedIn("user", ["agent-a"]));
+    await governChatRequest({
+      method: "chat.send",
+      params: {
+        ...send(own("agent-a"), "msg-files"),
+        attachments: [
+          {
+            fileName: "notes.txt",
+            mimeType: "text/plain",
+            content: Buffer.from("hello").toString("base64"),
+          },
+          { content: `data:image/png;base64,${Buffer.from([1, 2, 3]).toString("base64")}` },
+        ],
+      },
+      client,
+      getConfig: () => cfg,
+    });
+    const note = takeChatRunNote("msg-files");
+    expect(note?.account.name).toBe("UserTest");
+    expect(note?.attachments).toEqual([
+      {
+        declaredName: "notes.txt",
+        mimeType: "text/plain",
+        bytes: 5,
+        sha256: createHash("sha256").update("hello").digest("hex"),
+      },
+      {
+        declaredName: "unnamed",
+        mimeType: "image/png",
+        bytes: 3,
+        sha256: createHash("sha256")
+          .update(Buffer.from([1, 2, 3]))
+          .digest("hex"),
+      },
+    ]);
+    expect(attachmentFacts({ message: "no files" })).toEqual([]);
+  });
+
+  it("notes who pressed Stop in their own conversation", async () => {
+    const client = browser(await signedIn("user", ["agent-a"]));
+    await governChatRequest({
+      method: "chat.abort",
+      params: { sessionKey: own("agent-a"), runId: "run-1" },
+      client,
+      getConfig: () => cfg,
+    });
+    expect(takeChatCancel(own("agent-a"))).toEqual({ name: "UserTest", role: "user" });
+    expect(takeChatCancel(own("agent-a"))).toBeUndefined();
+  });
+});
+
+// Talk's limits apply to the Chat page (T47 6k, 2026-12-03): two answers running per account, six
+// in all, and five minutes per answer.
+describe("Talk's limits on the Chat page", () => {
+  const running = (...sessionKeys: string[]) =>
+    registerActiveSessionsSupplier(() =>
+      sessionKeys.map((sessionKey, index) => ({
+        runId: `live-${index}`,
+        agentId: "agent-a",
+        sessionKey,
+        startedAtMs: 0,
+      })),
+    );
+  afterEach(() => clearActiveSessionsSupplier());
+
+  it("refuses a third answer for one account, and records the refusal", async () => {
+    running(`${own("agent-a")}:one`, `${own("agent-a")}:two`);
+    const client = browser(await signedIn("user", ["agent-a"]));
+    const third = await governChatRequest({
+      method: "chat.send",
+      params: send(`${own("agent-a")}:three`, "msg-third"),
+      client,
+      getConfig: () => cfg,
+    });
+    expect(third && "error" in third ? third.error.message : undefined).toBe(
+      "You already have 2 prompts running. Wait for one to finish, or cancel it.",
+    );
+    const refused = (await tailLedger(groupId, 20)).find((entry) => entry.ruleId === "msg-third");
+    expect(refused?.resource).toBe("prompt refused: account prompt limit reached");
+    expect(refused?.decision).toBe("deny");
+    // A message to a conversation already answering waits behind it: no new slot, not refused.
+    const queued = await governChatRequest({
+      method: "chat.send",
+      params: send(`${own("agent-a")}:one`, "msg-queued"),
+      client,
+      getConfig: () => cfg,
+    });
+    expect(queued && "error" in queued).toBeFalsy();
+  });
+
+  it("refuses a seventh answer across accounts", async () => {
+    running(...["a", "b", "c", "d", "e", "f"].map((n) => `agent:agent-a:chat-someone${n}`));
+    const outcome = await governChatRequest({
+      method: "chat.send",
+      params: send(own("agent-a")),
+      client: browser(await signedIn("user", ["agent-a"])),
+      getConfig: () => cfg,
+    });
+    expect(outcome && "error" in outcome ? outcome.error.message : undefined).toBe(
+      "This installation is already running 6 prompts. Try again shortly.",
+    );
+  });
+
+  it("does not count other conversations' runs", async () => {
+    running("agent:agent-a:main", "agent:agent-a:cron:x", "agent:agent-b:main");
+    const outcome = await governChatRequest({
+      method: "chat.send",
+      params: send(own("agent-a")),
+      client: browser(await signedIn("user", ["agent-a"])),
+      getConfig: () => cfg,
+    });
+    expect(outcome && "error" in outcome).toBeFalsy();
+  });
+
+  it("ends a governed answer after five minutes at most", async () => {
+    const client = browser(await signedIn("user", ["agent-a"]));
+    await governChatRequest({
+      method: "chat.send",
+      params: send(own("agent-a")),
+      client,
+      getConfig: () => cfg,
+    });
+    expect(governedChatTurnTimeoutMs(client, 48 * 3_600_000)).toBe(300_000);
+    expect(governedChatTurnTimeoutMs(client, 60_000)).toBe(60_000);
+    const cli = { connect: { client: { id: "cli" } } } as GovernedChatClient;
+    expect(governedChatTurnTimeoutMs(cli, 48 * 3_600_000)).toBe(48 * 3_600_000);
   });
 });

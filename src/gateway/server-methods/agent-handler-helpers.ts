@@ -20,6 +20,7 @@ import {
 } from "../../sessions/agent-harness-session-key.js";
 import type { InputProvenance } from "../../sessions/input-provenance.js";
 import { setSafeTimeout } from "../../utils/timer-delay.js";
+import { isGovernedChatTurn } from "../governance-chat-gate.js";
 import { ADMIN_SCOPE } from "../method-scopes.js";
 import {
   emitGatewaySessionEndPluginHook,
@@ -47,6 +48,10 @@ export type RestoredCronContinuation = {
 };
 
 export function clientHasAdminScope(client: GatewayRequestHandlerOptions["client"]): boolean {
+  // A turn from the Chat page under a governance account is never the owner's (T47 6k).
+  if (isGovernedChatTurn(client)) {
+    return false;
+  }
   const scopes = Array.isArray(client?.connect?.scopes) ? client.connect.scopes : [];
   return scopes.includes(ADMIN_SCOPE);
 }

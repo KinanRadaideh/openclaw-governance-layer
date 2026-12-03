@@ -13,10 +13,26 @@ import type { GovernanceRole } from "./roles.js";
 
 export type ChatAccount = { name: string; role: GovernanceRole };
 
+/** What the ledger records about a file sent with a Chat message: never its content (as Talk). */
+export type ChatAttachmentFact = {
+  declaredName: string;
+  mimeType: string;
+  bytes: number;
+  sha256: string;
+};
+
+type RunNote = { account: ChatAccount; at: number; attachments?: readonly ChatAttachmentFact[] };
+
 const MAX_ENTRIES = 1000;
 const TTL_MS = 10 * 60 * 1000;
+/**
+ * A conversation's account is kept for a day, not ten minutes: an answer can finish long after
+ * its message, and its result entry (`chat-turn-results.ts`) still needs the name. Safe because
+ * a Chat conversation's key carries its account's segment, so it never changes hands.
+ */
+const CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-const runs = new Map<string, { account: ChatAccount; at: number }>();
+const runs = new Map<string, RunNote>();
 /**
  * The same account by conversation (T47 6k.11, 2026-12-03). A message that waits in the
  * follow-up queue runs under a run id the queue makes up (`followup-turn-admission.ts`), so
@@ -26,15 +42,18 @@ const runs = new Map<string, { account: ChatAccount; at: number }>();
  * conversation each need it.
  */
 const conversations = new Map<string, { account: ChatAccount; at: number }>();
+/** Who pressed Stop in a conversation, read by the result entry of the run that stopped. */
+const cancels = new Map<string, { account: ChatAccount; at: number }>();
 
 function conversationId(sessionKey: string): string {
   return sessionKey.trim().toLowerCase();
 }
 
 function prune(now: number): void {
-  for (const map of [runs, conversations]) {
+  for (const map of [runs, conversations, cancels]) {
+    const ttl = map === conversations ? CONVERSATION_TTL_MS : TTL_MS;
     for (const [id, entry] of map) {
-      if (now - entry.at > TTL_MS) {
+      if (now - entry.at > ttl) {
         map.delete(id);
       }
     }
@@ -57,11 +76,12 @@ export function noteChatAccountRun(
   account: ChatAccount,
   now = Date.now(),
   sessionKeys: readonly string[] = [],
+  attachments: readonly ChatAttachmentFact[] = [],
 ): void {
   const id = runId.trim();
   if (id) {
     runs.delete(id);
-    runs.set(id, { account, at: now });
+    runs.set(id, { account, at: now, ...(attachments.length > 0 ? { attachments } : {}) });
   }
   for (const key of sessionKeys) {
     const conversation = conversationId(key);
@@ -79,7 +99,51 @@ export function chatAccountForConversation(
   now = Date.now(),
 ): ChatAccount | undefined {
   const entry = sessionKey ? conversations.get(conversationId(sessionKey)) : undefined;
+  return entry && now - entry.at <= CONVERSATION_TTL_MS ? entry.account : undefined;
+}
+
+/** Notes that `account` asked to stop the running answer in conversation `sessionKey`. */
+export function noteChatCancel(sessionKey: string, account: ChatAccount, now = Date.now()): void {
+  const conversation = conversationId(sessionKey);
+  if (conversation) {
+    cancels.delete(conversation);
+    cancels.set(conversation, { account, at: now });
+    prune(now);
+  }
+}
+
+/** The account that asked to stop conversation `sessionKey`'s answer, if noted; read once. */
+export function takeChatCancel(
+  sessionKey: string | undefined,
+  now = Date.now(),
+): ChatAccount | undefined {
+  const id = sessionKey ? conversationId(sessionKey) : "";
+  const entry = cancels.get(id);
+  cancels.delete(id);
   return entry && now - entry.at <= TTL_MS ? entry.account : undefined;
+}
+
+/**
+ * What the gate noted for the Chat message with id `runId` (its idempotency key): the account
+ * and the files it carried. Read once.
+ */
+export function takeChatRunNote(
+  runId: string | undefined,
+  now = Date.now(),
+): { account: ChatAccount; attachments?: readonly ChatAttachmentFact[] } | undefined {
+  const id = runId?.trim();
+  if (!id) {
+    return undefined;
+  }
+  const entry = runs.get(id);
+  runs.delete(id);
+  if (!entry || now - entry.at > TTL_MS) {
+    return undefined;
+  }
+  return {
+    account: entry.account,
+    ...(entry.attachments ? { attachments: entry.attachments } : {}),
+  };
 }
 
 /** The account that started run `runId` from the Chat page, if one was noted; read once. */
@@ -87,19 +151,12 @@ export function takeChatAccountRun(
   runId: string | undefined,
   now = Date.now(),
 ): ChatAccount | undefined {
-  if (!runId) {
-    return undefined;
-  }
-  const entry = runs.get(runId);
-  runs.delete(runId);
-  if (!entry || now - entry.at > TTL_MS) {
-    return undefined;
-  }
-  return entry.account;
+  return takeChatRunNote(runId, now)?.account;
 }
 
 /** Test-only: forget every noted run. */
 export function resetChatAccountRuns(): void {
   runs.clear();
   conversations.clear();
+  cancels.clear();
 }

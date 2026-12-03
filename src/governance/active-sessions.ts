@@ -52,6 +52,19 @@ export function activeSessionAgentIds(): string[] {
   }
 }
 
+/**
+ * The conversation keys with a live Gateway run, unscoped, for one question only: how many
+ * answers a Chat-page account has running, for Talk's limits (T47 6k, 2026-12-03). Not for
+ * display.
+ */
+export function activeSessionKeys(): string[] {
+  try {
+    return registeredSupplier ? registeredSupplier().map((session) => session.sessionKey) : [];
+  } catch {
+    return [];
+  }
+}
+
 export type ActiveSessionsView = {
   /** False when no supplier is registered. Visibility is unavailable, not empty. */
   supported: boolean;

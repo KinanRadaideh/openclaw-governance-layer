@@ -2,6 +2,8 @@ import {
   GATEWAY_CLIENT_CAPS,
   hasGatewayClientCap,
 } from "../../packages/gateway-protocol/src/client-info.js";
+import { redactGovernedChatEvent } from "../governance/chat-reply-redaction.js";
+import { observeChatEvent } from "../governance/chat-turn-results.js";
 // Gateway WebSocket broadcaster.
 // Applies event scope guards and slow-consumer handling before sending frames.
 import { logRejectedLargePayload } from "../logging/diagnostic-payload.js";
@@ -203,14 +205,20 @@ export function createGatewayBroadcaster(params: {
 
   const broadcastInternal = (
     event: string,
-    payload: unknown,
+    rawPayload: unknown,
     opts?: GatewayBroadcastOpts,
     targetConnIds?: ReadonlySet<string>,
     explicitPluginScope?: GatewayPluginEventScope,
   ) => {
+    // A governance account's Chat conversation is shown with secrets hidden, as Talk shows it (T47 6k).
+    const payload = event === "chat" ? redactGovernedChatEvent(rawPayload) : rawPayload;
     if (event === "sessions.changed") {
       // Delivery is queued here so process-local handlers run after websocket fanout returns.
       queuePluginSessionsChanged(payload);
+    }
+    if (event === "chat") {
+      // A Chat-page turn's result goes to the governance ledger, as Talk's does (T47 6k).
+      observeChatEvent(payload);
     }
     if (params.clients.size === 0) {
       return;

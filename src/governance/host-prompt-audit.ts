@@ -52,8 +52,9 @@ import { resolveAgentGroup } from "./agent-group.js";
 import { type BackgroundPromptSource, describeBackgroundPrompt } from "./background-prompt.js";
 import {
   type ChatAccount,
+  type ChatAttachmentFact,
   chatAccountForConversation,
-  takeChatAccountRun,
+  takeChatRunNote,
 } from "./chat-account-runs.js";
 import { loadLedgerKey } from "./ledger-key.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
@@ -142,6 +143,11 @@ export type HostPromptRecord = {
   channel?: string | undefined;
   /** Correlates this entry with the run it started, as the dashboard route does. */
   runId?: string | undefined;
+  /**
+   * The id the sender gave the message (the Chat page's idempotency key). A queued message runs
+   * under a new run id but keeps this, so the gate's note for it is still found (T47 6k).
+   */
+  messageId?: string | undefined;
   /** Who wrote the words; a person when omitted. */
   origin?: HostPromptOrigin | undefined;
   /** The session the prompt runs in, read only to name a background prompt's phase. */
@@ -181,6 +187,7 @@ function describePrompt(
   channel: string,
   key: Buffer | undefined,
   account: ChatAccount | undefined,
+  attachments: readonly ChatAttachmentFact[] = [],
 ): string {
   const origin = input.origin ?? { kind: "person" };
   switch (origin.kind) {
@@ -206,8 +213,17 @@ function describePrompt(
   }
   // Sent from OpenClaw's Chat page by a signed-in governance account (2026-12-01): the entry
   // is that account's, so it does not say "no governance account".
+  // Files are named in the same entry, by name, type, size and fingerprint only, as the
+  // governance page's Talk names them (`agent-conversation.ts`), T47 6k (2026-12-03).
   if (account) {
-    return `prompt via ${channel}: ${sanitizePromptForAudit(input.message)}`;
+    const files = attachments
+      .map(
+        (file) =>
+          `${sanitizePromptForAudit(file.declaredName)} (${file.mimeType}, ${file.bytes} bytes, sha256:${file.sha256})`,
+      )
+      .join("; ");
+    const prompt = `prompt via ${channel}: ${sanitizePromptForAudit(input.message)}`;
+    return files ? `${prompt} | attachments: ${files}` : prompt;
   }
   return (
     `prompt via ${channel} (no governance account${provenanceClause(input.provenance)}): ` +
@@ -271,11 +287,14 @@ export async function recordHostPrompt(input: HostPromptRecord): Promise<void> {
     // A person's message from OpenClaw's Chat page, sent while signed in to governance, is
     // recorded under that account and tier (2026-12-01). A background prompt never is.
     // By run id, else by conversation: a queued message runs under a new run id (T47 6k.11).
+    // By the message's own id too, which a queued message keeps (T47 6k).
+    const person = (input.origin?.kind ?? "person") === "person";
+    const note = person
+      ? (takeChatRunNote(input.runId) ?? takeChatRunNote(input.messageId))
+      : undefined;
     const account =
-      (input.origin?.kind ?? "person") === "person"
-        ? (takeChatAccountRun(input.runId) ?? chatAccountForConversation(input.sessionKey))
-        : undefined;
-    const prompt = describePrompt(input, channel, key, account);
+      note?.account ?? (person ? chatAccountForConversation(input.sessionKey) : undefined);
+    const prompt = describePrompt(input, channel, key, account, note?.attachments);
     await recordAdminAction(groupId ?? INSTALLATION_LEDGER_GROUP, {
       actor: account ? { name: account.name, role: account.role } : HOST_PROMPT_ACTOR,
       action: ADMIN_ACTIONS.agentPrompt,

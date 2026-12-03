@@ -477,6 +477,52 @@ describe("a prompt from OpenClaw's Chat page by a signed-in account (2026-12-01)
     ]);
   });
 
+  // T47 6k (2026-12-03): a Chat message's files are named in its entry, as Talk names them,
+  // also when the message waited in the queue (its own id is kept as the message id).
+  it("names the files a Chat message carried, found by the message's own id", async () => {
+    const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
+    resetChatAccountRuns();
+    const conversation = "agent:zebra-quill:chat-usertest:d53deb2d";
+    const file = {
+      declaredName: "notes.txt",
+      mimeType: "text/plain",
+      bytes: 5,
+      sha256: "ab".repeat(32),
+    };
+    noteChatAccountRun(
+      "msg-1",
+      { name: "UserTest", role: "user" },
+      Date.now(),
+      [conversation],
+      [file],
+    );
+
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "read this",
+      channel: "webchat",
+      runId: "run-made-up-by-the-queue",
+      messageId: "msg-1",
+      sessionKey: conversation,
+    });
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "and this one has no file",
+      channel: "webchat",
+      runId: "run-2",
+      sessionKey: conversation,
+    });
+
+    const entries = await promptEntries();
+    expect(entries.map((entry) => [entry.actor, entry.resource])).toEqual([
+      [
+        "UserTest",
+        `prompt via webchat: read this | attachments: notes.txt (text/plain, 5 bytes, sha256:${"ab".repeat(32)})`,
+      ],
+      ["UserTest", "prompt via webchat: and this one has no file"],
+    ]);
+  });
+
   it("keeps the host-prompt label for a run nobody signed in for, and for a background prompt", async () => {
     const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
     resetChatAccountRuns();

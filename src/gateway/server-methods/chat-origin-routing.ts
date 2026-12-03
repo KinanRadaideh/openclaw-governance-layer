@@ -21,6 +21,7 @@ import {
   normalizeMessageChannel,
 } from "../../utils/message-channel.js";
 import { sanitizeChatSendMessageInput } from "../chat-input-sanitize.js";
+import { isGovernedChatTurn } from "../governance-chat-gate.js";
 import { ADMIN_SCOPE } from "../method-scopes.js";
 import { resolveSessionStoreKey } from "../session-utils.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
@@ -339,6 +340,10 @@ export function isAcpBridgeClient(client: GatewayRequestHandlerOptions["client"]
 }
 
 export function hasGatewayAdminScope(client: GatewayRequestHandlerOptions["client"]): boolean {
+  // A turn from the Chat page under a governance account is never the owner's (T47 6k).
+  if (isGovernedChatTurn(client)) {
+    return false;
+  }
   const scopes = Array.isArray(client?.connect?.scopes) ? client.connect.scopes : [];
   return scopes.includes(ADMIN_SCOPE);
 }

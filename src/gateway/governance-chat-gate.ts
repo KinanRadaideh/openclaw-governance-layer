@@ -28,7 +28,7 @@
 // holds the Gateway token and writes their own client; the governance gate on every tool call
 // stays the enforcement that does not depend on which door a prompt came through. The command
 // line, chat channels and scheduled jobs are unchanged (Mohammad's choice C, 2026-12-01).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   GATEWAY_CLIENT_IDS,
   normalizeGatewayClientId,
@@ -36,16 +36,30 @@ import {
 import type { ErrorShape } from "../../packages/gateway-protocol/src/index.js";
 import { ErrorCodes, errorShape } from "../../packages/gateway-protocol/src/index.js";
 import { resolveDefaultAgentId } from "../agents/agent-scope-config.js";
+import { parseInlineDirectives } from "../auto-reply/reply/directive-handling.parse.js";
+import { resolveConfiguredDirectiveAliases } from "../auto-reply/reply/get-reply-directive-aliases.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { encodeAccountSegment } from "../governance/account-name.js";
+import { activeSessionKeys } from "../governance/active-sessions.js";
 import { ADMIN_ACTIONS, recordAdminAction } from "../governance/admin-audit.js";
 import { resolveAgentGroup } from "../governance/agent-group.js";
 import { listAgents } from "../governance/agent-registry.js";
-import { noteChatAccountRun } from "../governance/chat-account-runs.js";
+import {
+  type ChatAttachmentFact,
+  noteChatAccountRun,
+  noteChatCancel,
+} from "../governance/chat-account-runs.js";
+import { redactChatHistoryResult } from "../governance/chat-reply-redaction.js";
 import { lockedPromptLedgerTarget, lockedPromptRefusal } from "../governance/lockdown-wording.js";
 import { isUnconfiguredTestRun } from "../governance/paths.js";
 import { canManageAgent } from "../governance/permissions.js";
 import { loadPolicy } from "../governance/policy-store.js";
+import {
+  listRunningPromptsForSessions,
+  MAX_CONCURRENT_PROMPTS,
+  MAX_CONCURRENT_PROMPTS_PER_ACCOUNT,
+  PROMPT_TIMEOUT_MS,
+} from "../governance/prompt-runs.js";
 import { type GovernanceRole, roleAtLeast } from "../governance/roles.js";
 import { type GovernanceSession, verifySession } from "../governance/session-tokens.js";
 import { normalizeAgentId } from "../routing/session-key.js";
@@ -85,6 +99,160 @@ export type GovernedChatClient = {
 export function isGovernedChatClient(client: { id?: string | null } | undefined | null): boolean {
   const id = normalizeGatewayClientId(client?.id ?? undefined);
   return id !== undefined && GOVERNED_CLIENT_IDS.has(id);
+}
+
+/**
+ * True for a turn sent from OpenClaw's Chat page under a governance account. Such a turn runs as
+ * the governance page's Talk runs it (`agent-conversation.ts`, `senderIsOwner=false`): never as
+ * the machine's owner and without the connection's admin scope, whatever role the account holds
+ * (T47 6k, Mohammad 2026-12-03: UserTest ran the owner-only `/loop` from the Chat page because
+ * the browser's Gateway connection carries `operator.admin`).
+ */
+export function isGovernedChatTurn(client: GovernedChatClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+    isGovernedChatClient(client.connect.client) &&
+    client.governanceChatAccount &&
+    !isUnconfiguredTestRun(),
+  );
+}
+
+/** A governed Chat turn's time limit: at most Talk's five minutes (`PROMPT_TIMEOUT_MS`). */
+export function governedChatTurnTimeoutMs(
+  client: GovernedChatClient | null | undefined,
+  timeoutMs: number,
+): number {
+  return isGovernedChatTurn(client) && !(timeoutMs > 0 && timeoutMs <= PROMPT_TIMEOUT_MS)
+    ? PROMPT_TIMEOUT_MS
+    : timeoutMs;
+}
+
+/** The Gateway scopes a turn carries: a governed Chat turn's lose `operator.admin`. */
+export function chatTurnScopes(
+  client: (GovernedChatClient & { connect: { scopes?: readonly string[] } }) | null | undefined,
+): string[] {
+  const scopes = [...(client?.connect.scopes ?? [])];
+  return isGovernedChatTurn(client) ? scopes.filter((scope) => scope !== "operator.admin") : scopes;
+}
+
+/**
+ * Name, type, size and SHA-256 of each file a turn carries, for its ledger entry: what the
+ * governance page's Talk records about a file, never its content (T47 6k, 2026-12-03).
+ */
+export function attachmentFacts(params: unknown): ChatAttachmentFact[] {
+  const list =
+    params && typeof params === "object" && !Array.isArray(params)
+      ? (params as { attachments?: unknown }).attachments
+      : undefined;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const facts: ChatAttachmentFact[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const file = item as { content?: unknown; fileName?: unknown; mimeType?: unknown };
+    let bytes: Buffer | undefined;
+    let mimeFromUrl: string | undefined;
+    if (typeof file.content === "string") {
+      const dataUrl = /^data:([^;,]*)(?:;[^,]*)?,/.exec(file.content);
+      mimeFromUrl = dataUrl?.[1] || undefined;
+      bytes = Buffer.from(dataUrl ? file.content.slice(dataUrl[0].length) : file.content, "base64");
+    } else if (ArrayBuffer.isView(file.content)) {
+      bytes = Buffer.from(file.content.buffer, file.content.byteOffset, file.content.byteLength);
+    }
+    if (!bytes) {
+      continue;
+    }
+    facts.push({
+      declaredName:
+        typeof file.fileName === "string" && file.fileName.trim()
+          ? file.fileName.trim()
+          : "unnamed",
+      mimeType:
+        (typeof file.mimeType === "string" && file.mimeType.trim()) ||
+        mimeFromUrl ||
+        "application/octet-stream",
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+  }
+  return facts;
+}
+
+/**
+ * Talk's refusal when a new answer would exceed its limits, counting this account's running
+ * Chat conversations, every governance account's, and Talk's own running prompts.
+ */
+function chatCapacityRefusal(
+  segment: string,
+  keys: readonly string[],
+): { scope: "account" | "installation"; message: string } | undefined {
+  const running = new Set(
+    activeSessionKeys()
+      .map((key) => key.trim().toLowerCase())
+      .filter((key) => parseAgentSessionKey(key)?.rest?.startsWith("chat-")),
+  );
+  if (keys.some((key) => running.has(key.trim().toLowerCase()))) {
+    return undefined;
+  }
+  const mine = [...running].filter((key) => ownsSessionKey(key, segment)).length;
+  if (mine >= MAX_CONCURRENT_PROMPTS_PER_ACCOUNT) {
+    return {
+      scope: "account",
+      message:
+        `You already have ${MAX_CONCURRENT_PROMPTS_PER_ACCOUNT} prompts running. ` +
+        "Wait for one to finish, or cancel it.",
+    };
+  }
+  if (running.size + listRunningPromptsForSessions().length >= MAX_CONCURRENT_PROMPTS) {
+    return {
+      scope: "installation",
+      message: `This installation is already running ${MAX_CONCURRENT_PROMPTS} prompts. Try again shortly.`,
+    };
+  }
+  return undefined;
+}
+
+export const MODEL_IS_THE_AGENTS =
+  "Each agent answers with its own configured model, as it does on the Governance page. The model cannot be changed from a conversation.";
+
+/**
+ * True when a Chat request would change a conversation's model: `model` on `sessions.patch` or
+ * `sessions.create` (the picker), or a `/model <name>` or model-shortcut directive in a turn's
+ * message, read with the host's own directive parser. A bare `/model` (show the current model)
+ * and clearing the field (`model: null`, back to the agent's own) are not changes.
+ */
+function asksForModelChange(method: string, params: unknown, cfg: OpenClawConfig): boolean {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return false;
+  }
+  const record = params as Record<string, unknown>;
+  if (method === "sessions.patch" || method === "sessions.create") {
+    return typeof record.model === "string" && record.model.trim() !== "";
+  }
+  if (!TURN_METHODS.has(method) || typeof record.message !== "string") {
+    return false;
+  }
+  if (!record.message.includes("/")) {
+    return false;
+  }
+  const directives = parseInlineDirectives(record.message, {
+    modelAliases: resolveConfiguredDirectiveAliases({
+      cfg,
+      commandTextHasSlash: true,
+      reservedCommands: new Set(),
+    }),
+  });
+  return (
+    directives.hasModelDirective &&
+    Boolean(
+      directives.rawModelDirective ||
+      directives.rawModelRuntime ||
+      directives.modelDirectiveSource === "alias",
+    )
+  );
 }
 
 function isAgentMethod(method: string): boolean {
@@ -419,12 +587,52 @@ export async function governChatRequest(input: {
       return { error: refusal(lockedPromptRefusal(agentId)) };
     }
   }
+  // Talk's limits (`prompt-runs.ts`): at most two answers running for one account and six in
+  // all. A message to a conversation that is already answering waits behind it instead, so it
+  // takes no new slot (T47 6k, 2026-12-03).
+  if (TURN_METHODS.has(method)) {
+    const full = chatCapacityRefusal(segment, keys);
+    if (full) {
+      const agentId = named[0];
+      const agentGroup = agentId ? await resolveAgentGroup(agentId) : undefined;
+      if (agentId && agentGroup) {
+        await recordAdminAction(agentGroup, {
+          actor: { name: session.username, role: session.role },
+          action: ADMIN_ACTIONS.agentPromptResult,
+          agentId,
+          subjectId: idempotencyKeyOf(params) ?? `chat-${randomUUID()}`,
+          outcome: "deny",
+          target: `prompt refused: ${full.scope} prompt limit reached`,
+        });
+      }
+      return { error: refusal(full.message) };
+    }
+  }
+  // The agent answers with its own configured model, as the governance page's Talk runs it
+  // (`allowModelOverride=false`): the Chat page's model picker and a typed `/model` (or a
+  // configured model shortcut) cannot change it (T47 6k, 2026-12-03, Mohammad: "everything that
+  // applies to the talk in the governance page should also apply to the chat page").
+  if (asksForModelChange(method, params, cfg)) {
+    return { error: refusal(MODEL_IS_THE_AGENTS) };
+  }
   // A message that will start a turn: the ledger entry for that turn names this account. The
   // turn's run id is the request's idempotency key on these methods.
   // Also under the conversation, which a queued message keeps when its run id changes.
   if (TURN_METHODS.has(method)) {
     const runId = idempotencyKeyOf(params) ?? "";
-    noteChatAccountRun(runId, { name: session.username, role: session.role }, Date.now(), keys);
+    noteChatAccountRun(
+      runId,
+      { name: session.username, role: session.role },
+      Date.now(),
+      keys,
+      attachmentFacts(params),
+    );
+  }
+  // Stop, noted so the stopped run's ledger entries name who stopped it, as Talk's Cancel does.
+  if (method === "chat.abort" || method === "sessions.abort") {
+    for (const key of keys) {
+      noteChatCancel(key, { name: session.username, role: session.role });
+    }
   }
   // A list is filtered whatever it names; a request about no agent may still return rows of
   // many. Other results (a conversation's messages, a send's receipt) are not lists of
@@ -432,17 +640,19 @@ export async function governChatRequest(input: {
   // chat.startup carries the Chat page's agent list too, nested in its result: filtered like
   // agents.list (T47 6k.6, 2026-12-03: UserTest's picker listed every agent from it).
   const startup = method === "chat.startup";
+  // A conversation's messages are shown with secrets hidden, as Talk shows them (T47 6k).
+  const history = startup || method === "chat.history";
   const filtered = named.length === 0 || method.endsWith(".list");
-  if (!filtered && !rewritten && !startup) {
+  if (!filtered && !rewritten && !history) {
     return undefined;
   }
   const filterRows = (result: unknown) =>
     filtered ? filterAgentRows(result, allowed, cfg, segment) : result;
   return {
-    ...(filtered || startup
+    ...(filtered || history
       ? {
           filterResult: (result: unknown) => {
-            const rows = filterRows(result);
+            const rows = history ? redactChatHistoryResult(filterRows(result)) : filterRows(result);
             if (!startup || !rows || typeof rows !== "object" || Array.isArray(rows)) {
               return rows;
             }
