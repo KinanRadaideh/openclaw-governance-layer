@@ -353,16 +353,15 @@ export async function governChatRequest(input: {
   }
   const cfg = input.getConfig();
   const allowed = await agentsAllowedFor(session);
+  const defaults = chatSessionDefaultsFor(session.username, allowed, cfg);
+  const ownAgentsList = (result: unknown) => {
+    const filtered = filterAgentRows(result, allowed, cfg, segment, "id");
+    return filtered && typeof filtered === "object" && !Array.isArray(filtered)
+      ? { ...filtered, defaultId: defaults.defaultAgentId, mainKey: defaults.mainKey }
+      : filtered;
+  };
   if (method === "agents.list") {
-    const defaults = chatSessionDefaultsFor(session.username, allowed, cfg);
-    return {
-      filterResult: (result) => {
-        const filtered = filterAgentRows(result, allowed, cfg, segment, "id");
-        return filtered && typeof filtered === "object" && !Array.isArray(filtered)
-          ? { ...filtered, defaultId: defaults.defaultAgentId, mainKey: defaults.mainKey }
-          : filtered;
-      },
-    };
+    return { filterResult: ownAgentsList };
   }
   // A new conversation with no name of its own is created under the account's segment, so it
   // is the account's from the start. Named on the agent the request asks for, else its parent's,
@@ -422,20 +421,37 @@ export async function governChatRequest(input: {
   }
   // A message that will start a turn: the ledger entry for that turn names this account. The
   // turn's run id is the request's idempotency key on these methods.
-  const runId = TURN_METHODS.has(method) ? idempotencyKeyOf(params) : undefined;
-  if (runId) {
-    noteChatAccountRun(runId, { name: session.username, role: session.role });
+  // Also under the conversation, which a queued message keeps when its run id changes.
+  if (TURN_METHODS.has(method)) {
+    const runId = idempotencyKeyOf(params) ?? "";
+    noteChatAccountRun(runId, { name: session.username, role: session.role }, Date.now(), keys);
   }
   // A list is filtered whatever it names; a request about no agent may still return rows of
   // many. Other results (a conversation's messages, a send's receipt) are not lists of
   // conversations and pass as they are.
+  // chat.startup carries the Chat page's agent list too, nested in its result: filtered like
+  // agents.list (T47 6k.6, 2026-12-03: UserTest's picker listed every agent from it).
+  const startup = method === "chat.startup";
   const filtered = named.length === 0 || method.endsWith(".list");
-  if (!filtered && !rewritten) {
+  if (!filtered && !rewritten && !startup) {
     return undefined;
   }
+  const filterRows = (result: unknown) =>
+    filtered ? filterAgentRows(result, allowed, cfg, segment) : result;
   return {
-    ...(filtered
-      ? { filterResult: (result: unknown) => filterAgentRows(result, allowed, cfg, segment) }
+    ...(filtered || startup
+      ? {
+          filterResult: (result: unknown) => {
+            const rows = filterRows(result);
+            if (!startup || !rows || typeof rows !== "object" || Array.isArray(rows)) {
+              return rows;
+            }
+            const record = rows as Record<string, unknown>;
+            return "agentsList" in record
+              ? { ...record, agentsList: ownAgentsList(record.agentsList) }
+              : record;
+          },
+        }
       : {}),
     ...(rewritten ? { params: params as Record<string, unknown> } : {}),
   };

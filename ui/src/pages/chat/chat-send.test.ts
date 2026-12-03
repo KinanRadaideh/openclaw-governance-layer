@@ -7272,6 +7272,45 @@ describe("handleSendChat", () => {
       expect(host.chatQueue).toStrictEqual([]);
     });
 
+    // T47 6k.33 (2026-12-03): live, the outbox of an agent's main conversation is stored as
+    // "global" while the message names "agent:main:main"; the parked copy stayed on screen.
+    for (const sessionKey of [
+      "agent:main:main",
+      "agent:zebra-quill:main",
+      "agent:zebra-quill:hi",
+    ]) {
+      it(`drops the parked copy in the conversation ${sessionKey}`, async () => {
+        const state = { locked: true };
+        const host = lockableHost(state);
+        host.sessionKey = sessionKey;
+        await handleSendChat(host);
+        state.locked = false;
+        await handleSendChat(host);
+        const resent = host.chatQueue.find((item) => item.sendState !== "failed");
+        expect(removeDeliveredQueuedChatSendForRun(host, resent?.sendRunId)).toBeTruthy();
+        expect(host.chatQueue).toStrictEqual([]);
+      });
+    }
+
+    it("keeps a parked copy that belongs to another conversation", async () => {
+      const state = { locked: true };
+      const host = lockableHost(state);
+      host.sessionKey = "agent:zebra-quill:first";
+      await handleSendChat(host);
+      state.locked = false;
+      host.sessionKey = "agent:zebra-quill:second";
+      host.chatMessage = "say hello";
+      syncVisibleChatQueueProjection(host);
+      await handleSendChat(host);
+      const resent = host.chatQueue.find((item) => item.sendState !== "failed");
+      expect(removeDeliveredQueuedChatSendForRun(host, resent?.sendRunId)).toBeTruthy();
+      host.sessionKey = "agent:zebra-quill:first";
+      syncVisibleChatQueueProjection(host);
+      expect(host.chatQueue).toEqual([
+        expect.objectContaining({ text: "say hello", sendState: "failed" }),
+      ]);
+    });
+
     it("keeps the parked copy when a different message is delivered", async () => {
       const state = { locked: true };
       const host = lockableHost(state);

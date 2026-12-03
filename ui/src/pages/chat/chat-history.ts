@@ -917,7 +917,7 @@ export async function syncSelectedSessionMessageSubscription(
     state.chatSessionMessageSubscription = subscribed;
   } catch (err) {
     if (isCurrent()) {
-      state.sessionsError = String(err);
+      state.sessionsError = err instanceof Error ? err.message : String(err);
     }
   }
 }
@@ -1264,7 +1264,7 @@ export async function clearChatHistory(
     }
   } catch (err) {
     if (ownsClearChatView(state, originalViewOwner)) {
-      setChatError(state, String(err));
+      setChatError(state, err instanceof Error ? err.message : String(err));
       scheduleChatScroll(state);
     }
     return "failed";
@@ -1855,7 +1855,9 @@ async function loadChatHistoryUncached(
       state.chatVerboseLevel = null;
       setChatError(state, formatMissingOperatorReadScopeMessage("existing chat history"));
     } else {
-      setChatError(state, String(err));
+      // The message only: String(err) showed "GatewayRequestError: Sign in to Governance first…"
+      // on the Chat page (T47 6k.5, 2026-12-03).
+      setChatError(state, err instanceof Error ? err.message : String(err));
     }
   } finally {
     if (ownsChatHistoryRequest(state, ownership)) {

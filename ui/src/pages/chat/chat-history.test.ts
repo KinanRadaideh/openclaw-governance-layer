@@ -765,6 +765,25 @@ describe("canonical history snapshot projection", () => {
   });
 });
 
+describe("history load errors", () => {
+  // T47 6k.5 (2026-12-03): signed out, the Chat page showed "GatewayRequestError: Sign in to
+  // Governance first…"; people should read the message, not the error's class name.
+  it("shows the Gateway's message without the error class name", async () => {
+    const state = createState({ messages: [] });
+    state.client = {
+      request: vi
+        .fn()
+        .mockRejectedValue(
+          new GatewayRequestError({ code: "FORBIDDEN", message: "Sign in to Governance first." }),
+        ),
+    } as unknown as GatewayBrowserClient;
+
+    await loadChatHistory(state);
+
+    expect(state.lastError).toBe("Sign in to Governance first.");
+  });
+});
+
 describe("active-run commentary reconciliation", () => {
   it("keeps keyed commentary live across history reloads when persistence is disabled", async () => {
     const state = createState(activeHistory("run-live"));

@@ -11,6 +11,7 @@ import {
   listStoredChatOutboxes,
   removeStoredChatComposerQueueItem,
   resolveStoredChatOutboxScope,
+  storedChatOutboxScopeKey,
   updateStoredChatComposerQueueItem,
   type ChatComposerScope,
   type StoredChatOutbox,
@@ -350,7 +351,9 @@ export function removeQueuedMessage(host: ChatQueueScopedSessionHost, id: string
  * be resent or dismissed. Resending it from the composer left the parked copy on screen after
  * the message had gone through (T47 6k.31, 2026-12-02: a governance "locked down" refusal still
  * showing after the agent was released and answered). Only an exact text match in the same
- * conversation, with no attachments on either, is taken for the same message.
+ * conversation, with no attachments on either, is taken for the same message. Conversations are
+ * compared by their stored outbox scope: the outbox may be stored as "global" while the message
+ * names "agent:main:main" (T47 6k.33, 2026-12-03: the parked copy stayed on the live Chat page).
  */
 export function removeParkedCopiesOfDelivered(
   host: ChatQueueScopedSessionHost,
@@ -361,15 +364,20 @@ export function removeParkedCopiesOfDelivered(
   if (!text || delivered.attachments?.length) {
     return;
   }
+  const scopeOf = (item: ChatQueueItem) =>
+    storedChatOutboxScopeKey(
+      resolveStoredChatOutboxScope(host, item.sessionKey ?? sessionKey, item.agentId),
+    );
+  const deliveredScope = scopeOf(delivered);
   const parked = chatOutboxOwner(host)
     .allItems(host)
     .filter(
       (item) =>
         item.id !== delivered.id &&
         item.sendState === "failed" &&
-        (item.sessionKey ?? host.sessionKey) === sessionKey &&
         !item.attachments?.length &&
-        item.text.trim() === text,
+        item.text.trim() === text &&
+        scopeOf(item) === deliveredScope,
     );
   for (const item of parked) {
     removeQueuedMessageWithoutReleasing(host, item.id, sessionKey, item.agentId);

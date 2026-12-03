@@ -50,7 +50,11 @@ import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
 import { sanitizePromptForAudit } from "./agent-conversation.js";
 import { resolveAgentGroup } from "./agent-group.js";
 import { type BackgroundPromptSource, describeBackgroundPrompt } from "./background-prompt.js";
-import { type ChatAccount, takeChatAccountRun } from "./chat-account-runs.js";
+import {
+  type ChatAccount,
+  chatAccountForConversation,
+  takeChatAccountRun,
+} from "./chat-account-runs.js";
 import { loadLedgerKey } from "./ledger-key.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
 
@@ -266,8 +270,11 @@ export async function recordHostPrompt(input: HostPromptRecord): Promise<void> {
     const key = input.origin?.kind === "background" ? await loadLedgerKey() : undefined;
     // A person's message from OpenClaw's Chat page, sent while signed in to governance, is
     // recorded under that account and tier (2026-12-01). A background prompt never is.
+    // By run id, else by conversation: a queued message runs under a new run id (T47 6k.11).
     const account =
-      (input.origin?.kind ?? "person") === "person" ? takeChatAccountRun(input.runId) : undefined;
+      (input.origin?.kind ?? "person") === "person"
+        ? (takeChatAccountRun(input.runId) ?? chatAccountForConversation(input.sessionKey))
+        : undefined;
     const prompt = describePrompt(input, channel, key, account);
     await recordAdminAction(groupId ?? INSTALLATION_LEDGER_GROUP, {
       actor: account ? { name: account.name, role: account.role } : HOST_PROMPT_ACTOR,

@@ -438,6 +438,45 @@ describe("a prompt from OpenClaw's Chat page by a signed-in account (2026-12-01)
     expect(entry?.resource).not.toContain("no governance account");
   });
 
+  // T47 6k.11 (2026-12-03): live, "ledger test" from UserTest was recorded as "no governance
+  // account": the message waited in the follow-up queue, which runs it under a new run id.
+  it("is recorded under that account when the turn runs under a new run id", async () => {
+    const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
+    resetChatAccountRuns();
+    const conversation = "agent:zebra-quill:chat-usertest:d53deb2d";
+    noteChatAccountRun("run-sent", { name: "UserTest", role: "user" }, Date.now(), [conversation]);
+
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "ledger test",
+      channel: "webchat",
+      runId: "run-made-up-by-the-queue",
+      sessionKey: conversation,
+    });
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "heartbeat check",
+      channel: "webchat",
+      runId: "run-heartbeat",
+      sessionKey: conversation,
+      origin: { kind: "background", source: { type: "heartbeat" } },
+    });
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "hi",
+      channel: "webchat",
+      runId: "run-other",
+      sessionKey: "agent:zebra-quill:main",
+    });
+
+    const entries = await promptEntries();
+    expect(entries.map((entry) => entry.actor)).toEqual([
+      "UserTest",
+      HOST_PROMPT_ACTOR,
+      HOST_PROMPT_ACTOR,
+    ]);
+  });
+
   it("keeps the host-prompt label for a run nobody signed in for, and for a background prompt", async () => {
     const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
     resetChatAccountRuns();

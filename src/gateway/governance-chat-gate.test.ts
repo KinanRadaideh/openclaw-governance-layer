@@ -8,7 +8,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { tailLedger } from "../governance/audit-ledger.js";
-import { resetChatAccountRuns, takeChatAccountRun } from "../governance/chat-account-runs.js";
+import {
+  chatAccountForConversation,
+  resetChatAccountRuns,
+  takeChatAccountRun,
+} from "../governance/chat-account-runs.js";
 import { lockedPromptRefusal } from "../governance/lockdown-wording.js";
 import { lockAgent, unlockAgent } from "../governance/policy-store.js";
 import type { GovernanceRole } from "../governance/roles.js";
@@ -122,6 +126,8 @@ describe("a User", () => {
     const token = await signedIn("user", ["agent-a"]);
     expect(await gate("chat.send", send(own("agent-a"), "run-7"), browser(token))).toBeUndefined();
     expect(takeChatAccountRun("run-7")).toEqual({ name: "UserTest", role: "user" });
+    // Also by conversation, for a queued turn that runs under a new run id (T47 6k.11).
+    expect(chatAccountForConversation(own("agent-a"))).toEqual({ name: "UserTest", role: "user" });
   });
 
   it("is refused another agent, by name, with what to do", async () => {
@@ -146,6 +152,27 @@ describe("a User", () => {
         mainKey: "main",
       }),
     ).toEqual({ agents: [{ id: "agent-a" }], defaultId: "agent-a", mainKey: "chat-usertest" });
+  });
+
+  // T47 6k.6 (2026-12-03): the Chat page's start-up reply carries the agent list too; UserTest's
+  // picker listed every agent from it.
+  it("is listed only their own agents in the Chat page's start-up reply", async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    const startup = await gate("chat.startup", { sessionKey: own("agent-a") }, browser(token));
+    expect(
+      filtered(startup, {
+        messages: [{ role: "assistant", text: "hi" }],
+        agentsList: {
+          agents: [{ id: "agent-a" }, { id: "agent-b" }, { id: "main" }],
+          defaultId: "main",
+          mainKey: "main",
+        },
+      }),
+    ).toEqual({
+      messages: [{ role: "assistant", text: "hi" }],
+      agentsList: { agents: [{ id: "agent-a" }], defaultId: "agent-a", mainKey: "chat-usertest" },
+    });
+    expect(filtered(startup, { messages: [] })).toEqual({ messages: [] });
   });
 
   it("is listed only their own conversations, even on a list that names the agent", async () => {
