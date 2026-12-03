@@ -217,6 +217,41 @@ describe("a User", () => {
     ).toEqual(expected);
   });
 
+  it("is listed their new chat although the Gateway parented it to the shared main conversation", async () => {
+    // T47 6l, 2026-12-03: the VPS stored UserTest's new chat with
+    // parentSessionKey "agent:zebra-quill:main", and the list dropped it.
+    const token = await signedIn("user", ["agent-a"]);
+    const newChat = `${own("agent-a")}:e89b616c-8039-45ed-837c-3558680bb8f8`;
+    const rows = {
+      sessions: [
+        {
+          key: newChat,
+          parentSessionKey: "agent:agent-a:main",
+          controlOwnerSessionKey: own("agent-a", "admin1"),
+          sessionKeys: [own("agent-a"), "agent:agent-a:main"],
+          agentId: "agent-a",
+          kind: "direct",
+        },
+        { key: own("agent-a", "admin1"), parentSessionKey: own("agent-a") },
+        { key: `${own("agent-b")}:x`, parentSessionKey: own("agent-a") },
+        { key: `${own("agent-a")}:y`, agentId: "agent-b" },
+      ],
+    };
+    expect(filtered(await gate("sessions.list", {}, browser(token)), rows)).toEqual({
+      sessions: [
+        { key: newChat, sessionKeys: [own("agent-a")], agentId: "agent-a", kind: "direct" },
+      ],
+    });
+  });
+
+  it("keeps a reference to a conversation of their own on a listed row", async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    const row = { key: `${own("agent-a")}:t`, parentSessionKey: own("agent-a") };
+    expect(filtered(await gate("sessions.list", {}, browser(token)), { sessions: [row] })).toEqual({
+      sessions: [row],
+    });
+  });
+
   it("may not use Ask OpenClaw", async () => {
     const token = await signedIn("user", ["agent-a"]);
     expect(errorMessage(await gate("openclaw.chat", { message: "hi" }, browser(token)))).toContain(

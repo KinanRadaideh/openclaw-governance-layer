@@ -427,6 +427,13 @@ function notYourConversation(session: GovernanceSession): string {
  * Looks one level into the result, at arrays of objects. A row that names no agent and no
  * session is kept: it is not a conversation. `idField` names a row's own agent id (the agent
  * list), whose rows are agents rather than conversations.
+ *
+ * A conversation row (one with its own `key` or `sessionKey`) is judged by that key alone. The
+ * other conversations it names (`parentSessionKey`, `controlOwnerSessionKey`, …) are references,
+ * and one the account may not see is removed from the row rather than dropping the row: the
+ * Gateway parents every new Chat conversation to the agent's shared main conversation, so
+ * judging by the parent hid each account's new chats from its own list (T47 6l, 2026-12-03,
+ * Mohammad: "where did the new chat go?").
  */
 export function filterAgentRows(
   result: unknown,
@@ -438,29 +445,76 @@ export function filterAgentRows(
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return result;
   }
+  const visible = (key: string) =>
+    ownsSessionKey(key, segment) && allowed.has(agentOfSessionKey(key, cfg));
   const out: Record<string, unknown> = { ...(result as Record<string, unknown>) };
   for (const [field, value] of Object.entries(out)) {
     if (!Array.isArray(value)) {
       continue;
     }
-    out[field] = value.filter((row) => {
+    out[field] = value.flatMap((row) => {
       if (!row || typeof row !== "object") {
-        return true;
+        return [row];
       }
       const record = row as Record<string, unknown>;
+      const ownKeys = idField ? [] : ownSessionKeysOf(record);
+      if (ownKeys.length > 0) {
+        const agentId =
+          typeof record.agentId === "string" && record.agentId.trim()
+            ? [normalizeAgentId(record.agentId)]
+            : [];
+        if (!ownKeys.every(visible) || !agentId.every((id) => allowed.has(id))) {
+          return [];
+        }
+        return [withoutHiddenReferences(record, visible)];
+      }
       const own = idField && typeof record[idField] === "string" ? [record[idField]] : [];
       const agents = [
         ...own.map((id) => normalizeAgentId(id as string)),
         ...agentsNamedBy(record, cfg),
       ];
       const keys = idField ? [] : sessionKeysNamedBy(record);
-      return (
-        agents.every((agentId) => allowed.has(agentId)) &&
+      return agents.every((agentId) => allowed.has(agentId)) &&
         keys.every((key) => ownsSessionKey(key, segment))
-      );
+        ? [row]
+        : [];
     });
   }
   return out;
+}
+
+/** A row's own conversation key: `key` or `sessionKey`, when it has one. */
+function ownSessionKeysOf(record: Record<string, unknown>): string[] {
+  return ["key", "sessionKey"].flatMap((field) => {
+    const value = record[field];
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  });
+}
+
+/** The row without the references to conversations the account may not see. */
+function withoutHiddenReferences(
+  record: Record<string, unknown>,
+  visible: (key: string) => boolean,
+): Record<string, unknown> {
+  let copy: Record<string, unknown> | undefined;
+  for (const [field, value] of Object.entries(record)) {
+    if (field === "key" || field === "sessionKey") {
+      continue;
+    }
+    if (field === "sessionKeys" && Array.isArray(value)) {
+      const kept = value.filter((key) => typeof key !== "string" || visible(key.trim()));
+      if (kept.length !== value.length) {
+        copy ??= { ...record };
+        copy[field] = kept;
+      }
+    } else if (field.endsWith("SessionKey") && typeof value === "string" && value.trim()) {
+      if (!visible(value.trim())) {
+        copy ??= { ...record };
+        delete copy[field];
+      }
+    }
+  }
+  return copy ?? record;
 }
 
 export type ChatGateOutcome =
