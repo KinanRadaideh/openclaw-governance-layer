@@ -104,4 +104,10 @@ export type GovernanceKillResult = {
    * reading that makes them escalate during an incident.
    */
   auditError?: string;
+  /**
+   * Present when the stop landed but the lock could not be saved to the policy file
+   * (T47 finding K, 2026-12-08: the lock is marked in memory first and saved after the
+   * stop). The agent is locked in this Gateway until it restarts.
+   */
+  saveError?: string;
 };

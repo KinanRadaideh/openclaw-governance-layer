@@ -303,6 +303,42 @@ describe("conversations are private to each account", () => {
     ).toContain("not one of UserTest's");
   });
 
+  // T47 6k.33 retest (2026-12-08, finding L): the page stores the account's main conversation
+  // as "global" with the agent (its `mainKey` is the account's segment), and a Retry asked
+  // chat.history for "global". Refused as somebody else's, the message waited forever.
+  it('reads chat.history of "global" with an agent as the account\'s own main conversation', async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    const outcome = await gate(
+      "chat.history",
+      { sessionKey: "global", agentId: "agent-a", limit: 1000 },
+      browser(token),
+    );
+    expect((outcome as { error?: unknown }).error).toBeUndefined();
+    expect((outcome as { params?: unknown }).params).toEqual({
+      sessionKey: own("agent-a"),
+      agentId: "agent-a",
+      limit: 1000,
+    });
+  });
+
+  it('nothing else changes: "global" without an agent, on another agent, or in a send', async () => {
+    const token = await signedIn("user", ["agent-a"]);
+    // With no agent, "global" runs on the default agent, which this account may not use.
+    expect(
+      errorMessage(await gate("chat.history", { sessionKey: "global" }, browser(token))),
+    ).toContain("cannot talk to agent");
+    expect(
+      errorMessage(
+        await gate("chat.history", { sessionKey: "global", agentId: "agent-b" }, browser(token)),
+      ),
+    ).toContain('cannot talk to agent "agent-b"');
+    expect(
+      errorMessage(
+        await gate("chat.send", { ...send("global"), agentId: "agent-a" }, browser(token)),
+      ),
+    ).toContain("cannot talk to agent");
+  });
+
   it("refuses a turn that names no conversation, which would run in the shared one", async () => {
     const token = await signedIn("user", ["agent-a"]);
     expect(

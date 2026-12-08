@@ -201,6 +201,12 @@ export type AgentCommandOpts = {
    * Public ingress callers cannot set it, or a plugin could hide its own instructions.
    */
   backgroundPromptSource?: BackgroundPromptSource;
+  /**
+   * Private: the surface the governance ledger names for this prompt when the run's own channel
+   * would misname it (T47 finding M: a command-line run on the internal channel, `webchat`).
+   * Set only by the gateway from the connected client; public ingress callers cannot set it.
+   */
+  auditChannel?: string;
   /** Private recovery correlation; public ingress callers cannot author identity evidence. */
   executionIdentityAdmission?: {
     token: ExecutionIdentityAdmissionToken;
@@ -229,7 +235,11 @@ export type AgentCommandOpts = {
 /** Restricted option surface for external ingress callsites. */
 export type AgentCommandIngressOpts = Omit<
   AgentCommandOpts,
-  "senderIsOwner" | "allowModelOverride" | "executionIdentityAdmission" | "backgroundPromptSource"
+  | "senderIsOwner"
+  | "allowModelOverride"
+  | "executionIdentityAdmission"
+  | "backgroundPromptSource"
+  | "auditChannel"
 > & {
   /** Trusted sender identity bit for command/channel-action auth; defaults false for ingress. */
   senderIsOwner?: boolean;
@@ -239,4 +249,4 @@ export type AgentCommandIngressOpts = Omit<
 
 /** Gateway-only ingress extends the public Plugin SDK surface with private recovery correlation. */
 export type AgentCommandGatewayIngressOpts = AgentCommandIngressOpts &
-  Pick<AgentCommandOpts, "executionIdentityAdmission" | "backgroundPromptSource">;
+  Pick<AgentCommandOpts, "executionIdentityAdmission" | "backgroundPromptSource" | "auditChannel">;

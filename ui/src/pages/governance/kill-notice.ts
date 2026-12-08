@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.ts";
 import { includesAgentId } from "./agent-directory.ts";
 import type { GovernanceKillResult, GovernancePolicyDocument } from "./api.ts";
 
@@ -49,4 +50,18 @@ export async function revealKillNotice(
   if (typeof notice?.scrollIntoView === "function") {
     notice.scrollIntoView({ block: "nearest" });
   }
+}
+
+/**
+ * What went wrong around a stop that landed, when something did: the lock not saved to the
+ * policy file (T47 finding K, 2026-12-08: in force in this Gateway, lost on a restart), else
+ * the ledger entry not written (finding 195). Undefined on the ordinary path.
+ */
+export function killFailureText(notice: GovernanceKillResult): string | undefined {
+  if (notice.saveError) {
+    return t("governance.kill.noticeSaveFailed", { reason: notice.saveError });
+  }
+  return notice.auditError
+    ? t("governance.kill.noticeAuditFailed", { reason: notice.auditError })
+    : undefined;
 }

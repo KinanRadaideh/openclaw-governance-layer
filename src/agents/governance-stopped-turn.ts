@@ -44,13 +44,38 @@ function messageRole(event: unknown): string | undefined {
   return typeof role === "string" ? role : undefined;
 }
 
+/**
+ * The role of a transcript message the model reads back, or undefined for one it never
+ * sees. A run cut off mid-reply is saved with `stopReason: "aborted"` (or "error"), and
+ * the replay drops such a turn together with its tool results
+ * (`transformTransportMessages`), so it does not close the request: after a lock-down
+ * cut a story at 2389 characters, "run hostname" ran the command and then wrote a new
+ * story (T47 retest of finding B, 2026-12-08).
+ */
+export function replayedMessageRole(event: unknown): string | undefined {
+  const role = messageRole(event);
+  if (role === "toolResult") {
+    return undefined;
+  }
+  if (role === "assistant") {
+    const stopReason = (event as { message: { stopReason?: unknown } }).message.stopReason;
+    if (stopReason === "aborted" || stopReason === "error") {
+      return undefined;
+    }
+  }
+  return role;
+}
+
 const realDeps: StoppedTurnDeps = {
   loadSession: (sessionKey, agentId) => {
     const { cfg, storePath, entry } = loadSessionEntry(sessionKey, { agentId });
     return entry?.sessionId ? { cfg, storePath, sessionId: entry.sessionId } : undefined;
   },
-  // The newest *message*: metadata rows (model or thinking-level changes, labels) are
-  // skipped, as upstream's orphan search skips them.
+  // The newest message the model reads back: metadata rows (model or thinking-level
+  // changes, labels) are skipped, as upstream's orphan search skips them, and so are a
+  // cut-off reply and its tool results, which the replay drops (`replayedMessageRole`).
+  // Behind those, a tool result answers an earlier, finished assistant turn, which is
+  // then the newest and leaves the turn alone.
   newestMessageRole: async (turn, session) => {
     const found = await findTranscriptEvent(
       {
@@ -59,9 +84,9 @@ const realDeps: StoppedTurnDeps = {
         agentId: turn.agentId,
         ...(session.storePath ? { storePath: session.storePath } : {}),
       },
-      (event) => messageRole(event) !== undefined,
+      (event) => replayedMessageRole(event) !== undefined,
     );
-    return found ? messageRole(found.event) : undefined;
+    return found ? replayedMessageRole(found.event) : undefined;
   },
   appendAssistant: appendAssistantTranscriptMessage,
 };

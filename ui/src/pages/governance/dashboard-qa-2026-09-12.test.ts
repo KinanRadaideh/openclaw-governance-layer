@@ -450,6 +450,20 @@ describe("the emergency stop's notice", () => {
     expect(killNoticeText()).toContain("Lockdown engaged");
   });
 
+  // T47 finding K (2026-12-08): the lock is saved after the stop, and a failed save is told.
+  it("says when the lock could not be saved, and that the agent is still locked", async () => {
+    await mount({
+      identity: identity("root"),
+      agents: scout,
+      policy: policyWith([], ["scout"]),
+      killNotice: { agentId: "scout", result: { ...stopped, saveError: "disk full" } },
+    });
+
+    expect(killNoticeText()).toContain("scout, Scout Bot");
+    expect(killNoticeText()).toContain("the lock could not be saved to the policy file: disk full");
+    expect(killNoticeText()).toContain("stays locked until the Gateway restarts");
+  });
+
   it("retires once a refresh shows the agent released", async () => {
     await mount({
       identity: identity("root"),

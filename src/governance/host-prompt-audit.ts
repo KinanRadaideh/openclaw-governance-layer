@@ -72,6 +72,31 @@ export const HOST_PROMPT_ACTOR = "host-prompt";
 const UNKNOWN_CHANNEL = "unknown";
 
 /**
+ * A text file's contents, read into the prompt by OpenClaw as `<file name=… mime=…>…</file>`
+ * (`renderFileContextBlock`, which escapes any `<file` or `</file>` inside the contents, so a
+ * block always ends at its own closing tag).
+ */
+const FILE_CONTEXT_BLOCK = /<file\b([^>]*)>[\s\S]*?<\/file>/gi;
+
+/**
+ * The prompt with each attached file's contents left out, its tag (name and type) kept.
+ *
+ * T47 6k.35 (2026-12-08): a text file attached on the Chat page was recorded word for word
+ * ("the code word is pineapple"), because OpenClaw reads a text attachment into the prompt
+ * and this entry recorded the prompt. A file is named in the entry by name, type, size and
+ * fingerprint only, as Talk names it (`agent-conversation.ts`); its contents are not the
+ * words anybody typed.
+ */
+function withoutFileContents(message: string): string {
+  return message.replace(FILE_CONTEXT_BLOCK, "<file$1>[contents not recorded]</file>");
+}
+
+/** The prompt as an entry records it: file contents left out, then redacted and bounded. */
+function promptForEntry(message: string): string {
+  return sanitizePromptForAudit(withoutFileContents(message));
+}
+
+/**
  * One turn, one entry (finding 418). Two entry points can see the same run: a voice consult
  * records the caller's words and then runs through a plugin's runtime, whose wrapper would
  * record the same run again as a plugin background prompt. The first record wins.
@@ -206,7 +231,7 @@ function describePrompt(
       const name = origin.jobName?.trim();
       return (
         `prompt from scheduled job ${name ? `"${name}" ` : ""}(${origin.jobId}) ` +
-        `(no governance account): ${sanitizePromptForAudit(input.message)}`
+        `(no governance account): ${promptForEntry(input.message)}`
       );
     }
     case "person":
@@ -223,12 +248,12 @@ function describePrompt(
           `${sanitizePromptForAudit(file.declaredName)} (${file.mimeType}, ${file.bytes} bytes, sha256:${file.sha256})`,
       )
       .join("; ");
-    const prompt = `prompt via ${channel}: ${sanitizePromptForAudit(input.message)}`;
+    const prompt = `prompt via ${channel}: ${promptForEntry(input.message)}`;
     return files ? `${prompt} | attachments: ${files}` : prompt;
   }
   return (
     `prompt via ${channel} (no governance account${provenanceClause(input.provenance)}): ` +
-    sanitizePromptForAudit(input.message)
+    promptForEntry(input.message)
   );
 }
 

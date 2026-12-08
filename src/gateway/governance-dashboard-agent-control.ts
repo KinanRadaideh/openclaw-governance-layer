@@ -819,6 +819,9 @@ export async function handleGovernanceAgentControlRoutes(
       // and telling the operator otherwise during an incident is the reading
       // that makes them escalate. Absent on the ordinary path.
       ...(outcome.auditError ? { auditError: outcome.auditError } : {}),
+      // The stop landed and the lock was not saved to the policy file (T47 finding K):
+      // in force in this Gateway until it restarts. Absent on the ordinary path.
+      ...(outcome.saveError ? { saveError: outcome.saveError } : {}),
     });
     return true;
   }

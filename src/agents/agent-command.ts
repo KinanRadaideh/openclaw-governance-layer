@@ -108,7 +108,7 @@ async function agentCommandInternal(
     await recordHostPrompt({
       agentId: prepared.sessionAgentId,
       message: initialOpts.message ?? "",
-      channel: initialOpts.messageChannel ?? initialOpts.channel,
+      channel: initialOpts.auditChannel ?? initialOpts.messageChannel ?? initialOpts.channel,
       runId: prepared.runId,
       sessionKey: prepared.sessionKey,
       // Finding 420: an agent's message to another agent is labelled as one.
@@ -719,9 +719,15 @@ export async function agentCommandFromIngress(
   // Plugin SDK callers may be plain JavaScript. Enforce the private recovery
   // boundary at runtime so extra or inherited properties cannot author audit identity.
   // The same holds for `backgroundPromptSource` (T75): a plugin claiming it would have its
-  // own instructions recorded as a described fact instead of their text.
+  // own instructions recorded as a described fact instead of their text. And `auditChannel`
+  // (T47 finding M): a plugin naming its own surface in the ledger.
   return await agentCommandFromIngressInternal(
-    { ...opts, executionIdentityAdmission: undefined, backgroundPromptSource: undefined },
+    {
+      ...opts,
+      executionIdentityAdmission: undefined,
+      backgroundPromptSource: undefined,
+      auditChannel: undefined,
+    },
     runtime,
     deps,
   );

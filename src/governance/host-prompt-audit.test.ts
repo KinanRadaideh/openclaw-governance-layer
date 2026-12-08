@@ -533,6 +533,52 @@ describe("a prompt from OpenClaw's Chat page by a signed-in account (2026-12-01)
     ]);
   });
 
+  // T47 6k.35 (2026-12-08): OpenClaw reads a text attachment into the prompt as a <file> block,
+  // and the entry recorded it word for word ("the code word is pineapple").
+  it("leaves an attached file's contents out of the entry, keeping its name and type", async () => {
+    const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
+    resetChatAccountRuns();
+    const conversation = "agent:zebra-quill:chat-usertest";
+    noteChatAccountRun("msg-file", { name: "UserTest", role: "user" }, Date.now(), [conversation]);
+    const block =
+      '<file name="note.txt" mime="text/plain">\n<<<EXTERNAL_UNTRUSTED_CONTENT id="x">>>\n' +
+      "Source: External\n---\nthe code word is pineapple\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>\n</file>";
+
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: `[media attached: media://inbound/note.txt (text/plain)]\nwhat does the attached file say? ${block}`,
+      channel: "webchat",
+      runId: "run-file",
+      messageId: "msg-file",
+      sessionKey: conversation,
+    });
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: `summarise ${block} and ${block.replace("note.txt", "b.txt")}`,
+      channel: "discord",
+      runId: "run-file-2",
+    });
+
+    const resources = (await promptEntries()).map((entry) => entry.resource ?? "");
+    expect(resources.join("\n")).not.toContain("pineapple");
+    expect(resources).toEqual([
+      'prompt via webchat: [media attached: media://inbound/note.txt (text/plain)]\nwhat does the attached file say? <file name="note.txt" mime="text/plain">[contents not recorded]</file>',
+      'prompt via discord (no governance account): summarise <file name="note.txt" mime="text/plain">[contents not recorded]</file> and <file name="b.txt" mime="text/plain">[contents not recorded]</file>',
+    ]);
+  });
+
+  it("nothing else changes: a prompt with no file block is recorded as typed", async () => {
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "compare a <b>file</b> and a filename like file.txt",
+      channel: "discord",
+      runId: "run-plain",
+    });
+    expect((await promptEntries()).map((entry) => entry.resource)).toEqual([
+      "prompt via discord (no governance account): compare a <b>file</b> and a filename like file.txt",
+    ]);
+  });
+
   it("keeps the host-prompt label for a run nobody signed in for, and for a background prompt", async () => {
     const { noteChatAccountRun, resetChatAccountRuns } = await import("./chat-account-runs.js");
     resetChatAccountRuns();

@@ -18,6 +18,7 @@ import {
 import { withFileLock } from "./file-lock.js";
 import { newGovernanceId } from "./ids.js";
 import { ensureGroupDir, policyFilePath } from "./paths.js";
+import { clearLockMark, withMarkedLocks } from "./policy-lock-marks.js";
 import {
   policyFileStillAsFound,
   readSealedPolicyFile,
@@ -92,7 +93,8 @@ async function readPolicy(
 ): Promise<{ doc: PolicyDocument; finding?: PolicyFileFinding }> {
   await ensureGroup(groupId);
   const { stored, finding } = await readSealedPolicyFile(groupId);
-  return { doc: policyFromStored(stored), ...(finding ? { finding } : {}) };
+  const doc = withMarkedLocks(groupId, policyFromStored(stored));
+  return { doc, ...(finding ? { finding } : {}) };
 }
 
 function policyFromStored(stored: unknown): PolicyDocument {
@@ -1208,6 +1210,8 @@ export function policyFilePathForTests(groupId: string): string {
  * folds too, which repairs documents written before this, but a store that only
  * worked because its reader repaired it would be one refactor from breaking.
  */
+export { markAgentLocked, resetLockMarksForTests } from "./policy-lock-marks.js";
+
 export async function lockAgent(groupId: string, rawAgentId: string): Promise<void> {
   const agentId = normalizeAgentId(rawAgentId);
   await updatePolicy(groupId, (doc) => {
@@ -1215,10 +1219,14 @@ export async function lockAgent(groupId: string, rawAgentId: string): Promise<vo
       doc.lockedAgents.push(agentId);
     }
   });
+  // Saved: the file holds the lock now, so a release from another process is not undone here.
+  clearLockMark(groupId, agentId);
 }
 
 export async function unlockAgent(groupId: string, rawAgentId: string): Promise<void> {
   const agentId = normalizeAgentId(rawAgentId);
+  // Before the read, or the read would put the mark back into the document it saves.
+  clearLockMark(groupId, agentId);
   await updatePolicy(groupId, (doc) => {
     doc.lockedAgents = doc.lockedAgents.filter((id) => id !== agentId);
   });

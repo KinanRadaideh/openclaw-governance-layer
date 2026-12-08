@@ -1055,6 +1055,8 @@ export const enGovernance: TranslationMap = {
         "Lockdown engaged, but in-flight termination is unavailable here. Anything the agent is doing right now continues until it finishes. Further actions are blocked.",
       noticeAuditFailed:
         "Lockdown engaged and in force, but this stop could not be written to the audit ledger, so the trail has no record of it: {reason}. Check the governance directory is writable, then note the stop by hand.",
+      noticeSaveFailed:
+        "Lockdown engaged and its runs stopped, but the lock could not be saved to the policy file: {reason}. The agent stays locked until the Gateway restarts; check the governance directory is writable, then press Lock down again so the lock is saved.",
       engage: "Lock down an agent",
       /**
        * ~~"Root only."~~ **Wrong on every surface, and wrong for the life of the

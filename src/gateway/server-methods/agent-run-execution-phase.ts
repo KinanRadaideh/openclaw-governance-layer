@@ -44,6 +44,7 @@ import {
 import { reactivateCompletedSubagentSession } from "../session-subagent-reactivation.js";
 import { loadSessionEntry } from "../session-utils.js";
 import { formatForLog } from "../ws-log.js";
+import { auditChannelForAgentRun } from "./agent-audit-channel.js";
 import { setAbortedAgentDedupeEntries, setGatewayDedupeEntries } from "./agent-dedupe.js";
 import type { AgentDeliveryPhaseResult } from "./agent-delivery-phase.js";
 import {
@@ -341,6 +342,11 @@ export function startAgentRunExecution(params: {
         params.client?.internal?.agentRunTracking === "plugin_subagent" && pluginRuntimeOwnerId
           ? ({ type: "plugin", pluginId: pluginRuntimeOwnerId } as const)
           : undefined;
+      // T47 finding M: a command-line run is named "cli" in the ledger, not "webchat".
+      const auditChannel = auditChannelForAgentRun(
+        params.client,
+        params.delivery.originMessageChannel,
+      );
       const executionIdentityAdmission = resolveAgentRestartRecoveryExecutionIdentityAdmission({
         collectionEnabled: isExecutionIdentityCollectionEnabled(params.cfg),
         isRestartRecoveryResumeRun: params.isRestartRecoveryResumeRun,
@@ -418,6 +424,7 @@ export function startAgentRunExecution(params: {
           toolsAllow: params.restoredCronContinuation?.toolsAllow,
           runtimePluginToolGrant,
           ...(backgroundPromptSource ? { backgroundPromptSource } : {}),
+          ...(auditChannel ? { auditChannel } : {}),
           trustedInternalHandoff: prepared.trustedInternalHandoff,
           toolsAllowIsDefault: params.restoredCronContinuation?.toolsAllowIsDefault,
           scheduledToolPolicy: params.restoredCronContinuation

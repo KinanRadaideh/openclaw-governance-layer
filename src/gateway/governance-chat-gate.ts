@@ -319,6 +319,25 @@ export function ownsSessionKey(key: string, segment: string): boolean {
   return rest !== undefined && (rest === segment || rest.startsWith(`${segment}:`));
 }
 
+/**
+ * `{ sessionKey: "global", agentId }` as the account's own main conversation on that agent;
+ * undefined for anything else.
+ */
+export function ownMainConversationFor(
+  params: unknown,
+  segment: string,
+): Record<string, unknown> | undefined {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return undefined;
+  }
+  const record = params as Record<string, unknown>;
+  const key = typeof record.sessionKey === "string" ? record.sessionKey.trim().toLowerCase() : "";
+  const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
+  return key === "global" && agentId
+    ? { ...record, sessionKey: `agent:${normalizeAgentId(agentId)}:${segment}` }
+    : undefined;
+}
+
 /** The agent a session key belongs to; a key with no agent part runs on the default agent. */
 function agentOfSessionKey(key: string, cfg: OpenClawConfig): string {
   return normalizeAgentId(parseAgentSessionKey(key)?.agentId ?? resolveDefaultAgentId(cfg));
@@ -651,6 +670,14 @@ export async function governChatRequest(input: {
       params = { ...record, key: `agent:${agentId}:${segment}:${randomUUID()}` };
       rewritten = true;
     }
+  }
+  // The page reads "global" with an agent as that agent's main conversation, which for this
+  // account is its own (`mainKey`, above). A Retry on a refused message asked for "global" and
+  // was refused as somebody else's conversation, so it waited forever (T47 6k.33, finding L).
+  const ownMain = method === "chat.history" ? ownMainConversationFor(params, segment) : undefined;
+  if (ownMain) {
+    params = ownMain;
+    rewritten = true;
   }
   const named = agentsNamedBy(params, cfg);
   for (const agentId of named) {

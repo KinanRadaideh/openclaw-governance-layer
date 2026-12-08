@@ -82,7 +82,9 @@ describe("the lockdown ledger entry's timing breakdown", () => {
     expect(text).toMatch(
       /aborted 1 in-flight run\(s\); signalled in [\d.]+ms, confirmed stopped in [\d.]+ms \(/,
     );
-    expect(text).toMatch(/policy lock [\d.]+ms before the signal/);
+    // Since finding K (2026-12-08) the lock is saved after the stop, not before the signal.
+    expect(text).toMatch(/policy lock saved [\d.]+ms after the stop\)$/);
+    expect(text).not.toContain("before the signal");
     const runReturned = figure(text, /run returned ([\d.]+)ms after the signal/);
     const closing = figure(text, /([\d.]+)ms closing the stopped turn after that/);
     expect(runReturned).toBeGreaterThanOrEqual(RUN_WINDS_DOWN_MS - 10);
@@ -90,12 +92,12 @@ describe("the lockdown ledger entry's timing breakdown", () => {
     expect(closing).toBeGreaterThanOrEqual(BOOKKEEPING_MS - 10);
   });
 
-  it("gives only the policy lock when nothing was running", async () => {
+  it("gives only the policy save when nothing was running", async () => {
     await lockDownAgent(group, "agent-a", "root");
     const text = await lockEntryText();
 
     expect(text).toMatch(
-      /aborted 0 in-flight run\(s\); signalled in [\d.]+ms, confirmed stopped in [\d.]+ms \(policy lock [\d.]+ms before the signal\)$/,
+      /aborted 0 in-flight run\(s\); signalled in [\d.]+ms, confirmed stopped in [\d.]+ms \(policy lock saved [\d.]+ms after the stop\)$/,
     );
   });
 });

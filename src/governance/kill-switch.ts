@@ -15,7 +15,12 @@ import { normalizeAgentId } from "../routing/session-key.js";
 //      seam in agent-terminator.ts.
 //
 // Ordering is deliberate: lock first, then abort. Aborting first would leave a
-// window in which the agent's next tool call is still permitted.
+// window in which the agent's next tool call is still permitted. The lock is
+// *marked* first, in memory and at once, and *saved* to the policy file after
+// the abort (T47 finding K, 2026-12-08): saving it first put several file waits,
+// each queued behind the Gateway's other work, before the signal (4.4 s and 8.7 s
+// on the VPS near the end of a long reply). Every policy read sees the mark, so
+// the order still leaves no window.
 import {
   ADMIN_ACTIONS,
   recordAdminAction,
@@ -23,13 +28,20 @@ import {
   type AuditActorInput,
 } from "./admin-audit.js";
 import { terminateAgentRuns, type TerminationOutcome } from "./agent-terminator.js";
-import { lockAgent, unlockAgent } from "./policy-store.js";
+import { lockAgent, markAgentLocked, unlockAgent } from "./policy-store.js";
 
 export type KillSwitchResult = {
   agentId: string;
   /** Total wall-clock milliseconds for lockdown plus termination. */
   elapsedMs: number;
   termination: TerminationOutcome;
+  /**
+   * Why the lock could not be saved to the policy file, when it could not. The agent is still
+   * locked in this process (the mark stays) and its runs were stopped; the lock does not
+   * survive a restart of the Gateway until it is saved. Reported beside the stop for the
+   * reason `auditError` is.
+   */
+  saveError?: string;
   /**
    * Why the ledger entry for this stop could not be written, when it could not.
    *
@@ -82,10 +94,19 @@ export async function lockDownAgent(
   const startedAt = process.hrtime.bigint();
   // Lock before aborting: the reverse order leaves a window where the agent
   // may legally start a fresh action between the abort and the lock landing.
-  await lockAgent(groupId, agentId);
-  const lockMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+  // Marked synchronously, so nothing runs between the mark and the signal.
+  markAgentLocked(groupId, agentId);
   const termination = await terminateAgentRuns(agentId);
   const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+  // Then saved, so the lock survives a restart and reaches other processes.
+  let saveError: string | undefined;
+  const saveStartedAt = process.hrtime.bigint();
+  try {
+    await lockAgent(groupId, agentId);
+  } catch (err) {
+    saveError = err instanceof Error ? err.message : String(err);
+  }
+  const saveMs = Number(process.hrtime.bigint() - saveStartedAt) / 1e6;
 
   // The stop is itself an administrative act and belongs in the tamper-evident
   // trail, alongside the actions it prevented.
@@ -112,12 +133,12 @@ export async function lockDownAgent(
           ? `lockdown engaged; aborted ${termination.abortedRunIds.length} in-flight run(s)` +
             endedProcessesClause(termination) +
             `; signalled in ${termination.dispatchMs.toFixed(1)}ms, confirmed stopped in ${elapsedMs.toFixed(1)}ms` +
-            breakdownClause(lockMs, elapsedMs, termination)
+            breakdownClause(saveMs, elapsedMs, termination, saveError)
           : `lockdown engaged; aborted ${termination.abortedRunIds.length} in-flight run(s)` +
             endedProcessesClause(termination) +
             `; signalled in ${termination.dispatchMs.toFixed(1)}ms, stop NOT confirmed after ${elapsedMs.toFixed(1)}ms` +
             stillRunningClause(termination) +
-            breakdownClause(lockMs, elapsedMs, termination),
+            breakdownClause(saveMs, elapsedMs, termination, saveError),
     });
   } catch (err) {
     // See `auditError`. The lockdown is already in force; the operator is told
@@ -125,31 +146,41 @@ export async function lockDownAgent(
     auditError = err instanceof Error ? err.message : String(err);
   }
 
-  return { agentId, elapsedMs, termination, ...(auditError ? { auditError } : {}) };
+  return {
+    agentId,
+    elapsedMs,
+    termination,
+    ...(saveError ? { saveError } : {}),
+    ...(auditError ? { auditError } : {}),
+  };
 }
 
 /**
- * Where the time to a stop went (T47, 2026-11-27): the policy write that comes
- * before the signal, and, for dashboard prompts, how long the run took to return
- * after the signal and how long its bookkeeping took after that. The signal
- * itself is the "signalled in" figure already in the entry.
+ * Where the time to a stop went (T47, 2026-11-27): for dashboard prompts, how long
+ * the run took to return after the signal and how long its bookkeeping took after
+ * that; and the policy save, which since finding K (2026-12-08) comes after the stop
+ * and is not part of the "confirmed stopped" figure. The signal itself is the
+ * "signalled in" figure already in the entry.
  */
 function breakdownClause(
-  lockMs: number,
+  saveMs: number,
   elapsedMs: number,
   termination: TerminationOutcome,
+  saveError: string | undefined,
 ): string {
-  const parts = [`policy lock ${lockMs.toFixed(1)}ms before the signal`];
+  const parts: string[] = [];
   if (termination.runEndedMs !== undefined) {
-    const afterRunMs = Math.max(
-      0,
-      elapsedMs - lockMs - termination.dispatchMs - termination.runEndedMs,
-    );
+    const afterRunMs = Math.max(0, elapsedMs - termination.dispatchMs - termination.runEndedMs);
     parts.push(
       `run returned ${termination.runEndedMs.toFixed(1)}ms after the signal`,
       `${afterRunMs.toFixed(1)}ms closing the stopped turn after that`,
     );
   }
+  parts.push(
+    saveError
+      ? `policy lock NOT saved (${saveError}): locked in this Gateway until it restarts`
+      : `policy lock saved ${saveMs.toFixed(1)}ms after the stop`,
+  );
   return ` (${parts.join(", ")})`;
 }
 

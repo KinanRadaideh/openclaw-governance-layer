@@ -7,7 +7,11 @@
 // undone by user1's next, unrelated message. The stopped turn is now closed the way
 // `chat.abort` closes one, so there is nothing for the next prompt to absorb.
 import { describe, expect, it, vi } from "vitest";
-import { closeStoppedGovernanceTurn, type StoppedTurnDeps } from "./governance-stopped-turn.js";
+import {
+  closeStoppedGovernanceTurn,
+  replayedMessageRole,
+  type StoppedTurnDeps,
+} from "./governance-stopped-turn.js";
 
 function deps(newestRole: "user" | "assistant" | undefined): StoppedTurnDeps & {
   append: ReturnType<typeof vi.fn>;
@@ -75,5 +79,40 @@ describe("a stopped governance task leaves no user turn for the next prompt to a
     d.append.mockRejectedValueOnce(new Error("disk full"));
 
     await expect(closeStoppedGovernanceTurn(stopped, d)).resolves.toBe(false);
+  });
+});
+
+// T47 retest of finding B (2026-12-08): a lock-down cut a story at 2389 characters, and
+// "run hostname" then ran the command and wrote a new story. The runner had saved the
+// cut-off reply with stopReason "aborted", so the newest message was an assistant turn
+// and nothing was closed; but the replay drops that turn, and the request was the last
+// thing the model read before "run hostname".
+describe("which messages close a request when the model reads the transcript back", () => {
+  const event = (message: Record<string, unknown>) => ({ message });
+
+  it.each([["aborted"], ["error"]])(
+    "a reply saved with stopReason %s is not read back, so it closes nothing",
+    (stopReason) => {
+      expect(
+        replayedMessageRole(event({ role: "assistant", stopReason, content: "Once upon" })),
+      ).toBeUndefined();
+    },
+  );
+
+  it("a tool result is skipped, so the assistant turn it answers decides", () => {
+    expect(replayedMessageRole(event({ role: "toolResult", toolCallId: "t1" }))).toBeUndefined();
+  });
+
+  it.each([
+    [{ role: "assistant", stopReason: "stop" }, "assistant"],
+    [{ role: "assistant", stopReason: "toolUse" }, "assistant"],
+    [{ role: "assistant" }, "assistant"],
+    [{ role: "user", content: "write a story" }, "user"],
+  ])("nothing else changes: %o reads as %s", (message, role) => {
+    expect(replayedMessageRole(event(message))).toBe(role);
+  });
+
+  it("a row that is not a message has no role", () => {
+    expect(replayedMessageRole({ type: "model_change" })).toBeUndefined();
   });
 });

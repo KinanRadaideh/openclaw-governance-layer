@@ -62,7 +62,7 @@ import {
   manageableAgentIds,
   nameIsId,
 } from "../identity.ts";
-import type { KillNotice } from "../kill-notice.ts";
+import { killFailureText, type KillNotice } from "../kill-notice.ts";
 import { pluralizeCounts } from "../plural.ts";
 import type { PanelEffects } from "./account-panels.ts";
 import { sentTurn, streamText, turnText } from "./conversation-text.ts";
@@ -205,10 +205,12 @@ export function renderKillNotice(
   // landed, and the ledger did not record it. A missing entry in a
   // tamper-evident trail is the more consequential half of that sentence, so it
   // is the half an operator reads first.
-  if (notice.auditError) {
+  // A lock not saved to the policy file (T47 finding K: in force here, lost on a restart) is
+  // read first, for the same reason.
+  const failed = killFailureText(notice);
+  if (failed) {
     return html`<div id="governance-kill-notice" class="settings-empty" role="alert">
-      ${named}${t("governance.kill.noticeAuditFailed", { reason: notice.auditError })}
-      ${killTimings(notice)}
+      ${named}${failed} ${killTimings(notice)}
     </div>`;
   }
   if (notice.inFlightTerminationSupported === false) {
