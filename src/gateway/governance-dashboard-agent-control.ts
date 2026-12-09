@@ -506,6 +506,7 @@ export async function handleGovernanceAgentControlRoutes(
       const outcome = await promptAgent(groupId, {
         agentId: agentId.trim(),
         username: session.username,
+        role: session.role,
         message,
         ...(attachments.length > 0 ? { attachments } : {}),
       });
@@ -551,6 +552,7 @@ export async function handleGovernanceAgentControlRoutes(
       const outcome = await promptAgent(groupId, {
         agentId: agentId.trim(),
         username: session.username,
+        role: session.role,
         message,
         ...(attachments.length > 0 ? { attachments } : {}),
         // Sent first, so the page can offer a cancel control while the run is

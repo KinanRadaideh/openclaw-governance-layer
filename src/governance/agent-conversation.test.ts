@@ -115,6 +115,28 @@ describe("prompting", () => {
     expect(actions).toContainEqual({ toolName: "governance.agent.prompt-result", actor: "kinan" });
   });
 
+  it("records the sender's tier with the name when the caller gives it (finding P)", async () => {
+    await promptAgent(TEST_GROUP, {
+      agentId: "agent-a",
+      username: "usertest",
+      role: "user",
+      message: "hello",
+    });
+    const entries = await tailLedger(TEST_GROUP, 200);
+    const prompt = entries.find((entry) => entry.toolName === "governance.agent.prompt");
+    const result = entries.find((entry) => entry.toolName === "governance.agent.prompt-result");
+    expect(prompt?.actorRole).toBe("user");
+    expect(result?.actorRole).toBe("user");
+  });
+
+  it("nothing else changes: without a tier the entries carry the name alone", async () => {
+    await promptAgent(TEST_GROUP, { agentId: "agent-a", username: "kinan", message: "hello" });
+    const entries = await tailLedger(TEST_GROUP, 200);
+    for (const entry of entries) {
+      expect(entry.actorRole).toBeUndefined();
+    }
+  });
+
   it("records the prompt before the run, so a crash mid-run still shows the attempt", async () => {
     clearAgentRunner();
     registerAgentRunner(async () => {

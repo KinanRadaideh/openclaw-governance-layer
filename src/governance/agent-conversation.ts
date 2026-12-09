@@ -55,6 +55,7 @@ import {
   settlePromptRun,
   type PromptRunEnding,
 } from "./prompt-runs.js";
+import type { GovernanceRole } from "./roles.js";
 import { writeGovernanceJson } from "./state-file.js";
 
 /**
@@ -433,6 +434,13 @@ export async function promptAgent(
   rawInput: {
     agentId: string;
     username: string;
+    /**
+     * The account's tier, recorded with its name on the ledger entries this
+     * prompt writes (finding P): the Chat page's entries name it, and Talk's
+     * read "by UserTest" without it. Optional so a caller without a signed-in
+     * account records the name alone, as before.
+     */
+    role?: GovernanceRole;
     message: string;
     /**
      * Files sent with the prompt (T14), already in the governed store.
@@ -525,7 +533,7 @@ export async function promptAgent(
   const policy = await loadPolicy(groupId);
   if (policy.lockedAgents.includes(input.agentId)) {
     await recordAdminAction(groupId, {
-      actor: { name: input.username },
+      actor: { name: input.username, role: input.role },
       action: ADMIN_ACTIONS.agentPrompt,
       agentId: input.agentId,
       subjectId: runId,
@@ -564,7 +572,7 @@ export async function promptAgent(
     )
     .join("; ");
   await recordAdminAction(groupId, {
-    actor: { name: input.username },
+    actor: { name: input.username, role: input.role },
     action: ADMIN_ACTIONS.agentPrompt,
     agentId: input.agentId,
     subjectId: runId,
@@ -596,7 +604,7 @@ export async function promptAgent(
       throw err;
     }
     await recordAdminAction(groupId, {
-      actor: { name: input.username },
+      actor: { name: input.username, role: input.role },
       action: ADMIN_ACTIONS.agentPromptResult,
       agentId: input.agentId,
       subjectId: runId,
@@ -688,7 +696,7 @@ export async function promptAgent(
       ...(outcome.ok ? {} : { error: outcome.error ?? "the run did not complete" }),
     });
     await recordAdminAction(groupId, {
-      actor: { name: input.username },
+      actor: { name: input.username, role: input.role },
       action: ADMIN_ACTIONS.agentPromptResult,
       agentId: input.agentId,
       subjectId: runId,
