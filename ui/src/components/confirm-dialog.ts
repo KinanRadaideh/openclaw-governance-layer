@@ -137,7 +137,9 @@ function presentChoiceDialog<T extends string>(options: ChoiceDialogOptions<T>):
           description=${options.message}
           @modal-cancel=${() => finish(null)}
         >
-          <div class="exec-approval-card">
+          <!-- Scrolls within the screen (T47 6k.25, 2026-12-08): two explained choices ran past
+               the bottom at 100% zoom, and the second button could only be reached zoomed out. -->
+          <div class="exec-approval-card" style="max-height: calc(100dvh - 48px); overflow-y: auto">
             <div class="exec-approval-header">
               <div>
                 <div class="exec-approval-title">${title}</div>

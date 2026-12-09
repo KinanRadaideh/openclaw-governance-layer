@@ -1,3 +1,4 @@
+import { chatAccountForConversation } from "../../governance/chat-account-runs.js";
 import {
   abortChatRunById,
   type ChatAbortControllerEntry,
@@ -64,7 +65,12 @@ export async function persistAbortedPartials(params: {
   sessionKey: string;
   snapshots: AbortedPartialSnapshot[];
 }): Promise<void> {
-  if (params.snapshots.length === 0) {
+  // A governance account's Chat conversation (T47 R4, 2026-12-08): the runner saves the cut-off
+  // reply itself, and this copy, read back as a finished reply broken off mid-sentence, led the
+  // model to answer "what is 5+5?" with "10" and a new story; the page also showed the cut text
+  // twice. The governed turn's close (`closeStoppedGovernanceTurn`, `governance-chat-stop.ts`)
+  // ends such a turn instead, the same way for Stop, Active agent sessions and the kill switch.
+  if (params.snapshots.length === 0 || chatAccountForConversation(params.sessionKey)) {
     return;
   }
   for (const snapshot of params.snapshots) {

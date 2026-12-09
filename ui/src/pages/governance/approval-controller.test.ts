@@ -44,10 +44,11 @@ function harness(role: GovernanceIdentity["role"] = "user") {
   let view: GovernanceApprovalsView = { approvals: [approval()], notices: [] };
   const list = vi.spyOn(api, "listApprovals").mockImplementation(async () => view);
   const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ answered: true });
+  const requestUpdate = vi.fn();
   const host = Object.assign(document.createElement("div"), {
     addController: vi.fn(),
     removeController: vi.fn(),
-    requestUpdate: vi.fn(),
+    requestUpdate,
     updateComplete: Promise.resolve(true),
   }) as unknown as ReactiveControllerHost & HTMLDivElement & { updateComplete: Promise<unknown> };
   document.body.append(host);
@@ -58,6 +59,7 @@ function harness(role: GovernanceIdentity["role"] = "user") {
     onSessionLost,
   });
   return {
+    requestUpdate,
     controller,
     list,
     decide,
@@ -263,5 +265,58 @@ describe("waiting approvals on the governance page", () => {
     page.list.mockRejectedValueOnce(new GovernanceApiError("Governance login required", 401));
     await page.controller.refresh();
     expect(page.onSessionLost).toHaveBeenCalledOnce();
+  });
+});
+
+// T47 (2026-12-08): with the approval timeout at 30 s, a card showed "37 s", counted down in
+// jumps of 1 to 3 s, and vanished at "9 s left": the countdown read the viewer's clock, about
+// 7 s slow, and was redrawn only on each two-second read.
+describe("a card's countdown runs on the server's clock, each second", () => {
+  it("counts down against the server's clock, not the browser's", async () => {
+    const page = harness();
+    const serverNow = Date.now() + 7_000;
+    page.setView({
+      approvals: [{ ...approval(), createdAtMs: serverNow, expiresAtMs: serverNow + 30_000 }],
+      notices: [],
+      nowMs: serverNow,
+    });
+    await page.controller.refresh();
+    page.draw();
+
+    const shown = page.host.querySelector(".exec-approval-countdown")?.textContent ?? "";
+    expect(shown).toMatch(/0:(29|30)/);
+  });
+
+  it("nothing else changes: an older Gateway without a clock is read as before", async () => {
+    const page = harness();
+    const now = Date.now();
+    page.setView({
+      approvals: [{ ...approval(), createdAtMs: now, expiresAtMs: now + 30_000 }],
+      notices: [],
+    });
+    await page.controller.refresh();
+    expect(Math.abs(page.controller.slice().nowMs - Date.now())).toBeLessThan(50);
+  });
+
+  it("redraws every second while a card is up, and not when none is", async () => {
+    vi.useFakeTimers();
+    try {
+      const page = harness();
+      page.controller.hostConnected();
+      await page.controller.refresh();
+      const update = page.requestUpdate;
+      update.mockClear();
+      vi.advanceTimersByTime(1_000);
+      expect(update.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+      page.setView({ approvals: [], notices: [] });
+      await page.controller.refresh();
+      update.mockClear();
+      vi.advanceTimersByTime(1_000);
+      expect(update).not.toHaveBeenCalled();
+      page.controller.hostDisconnected();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -138,7 +138,9 @@ export async function handleGovernanceApprovalRoutes(
         notices.push(notice);
       }
     }
-    sendJson(res, 200, { approvals, notices });
+    // The server's clock, so the page counts a card down against it rather than against the
+    // viewer's own clock (T47, 2026-12-08: a 30 s card showed 37 s and vanished at "9 s left").
+    sendJson(res, 200, { approvals, notices, nowMs: Date.now() });
     return true;
   }
 

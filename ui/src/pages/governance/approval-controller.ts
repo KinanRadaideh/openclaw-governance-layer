@@ -111,6 +111,14 @@ export class ApprovalController implements ReactiveController {
   /** Per card, so a lifetime chosen on one question never rides along with another. */
   private readonly lifetimes = new Map<string, string>();
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** Redraws the countdowns each second while a card is up (T47, 2026-12-08). */
+  private countdownTimer: ReturnType<typeof setInterval> | undefined;
+  /**
+   * The server's clock minus this browser's, from the last read. A card's expiry is the
+   * server's time, so the countdown adds this to `Date.now()`: a viewer whose clock ran
+   * 7 s slow saw a 30 s card at 37 s, and it vanished at "9 s left" (T47, 2026-12-08).
+   */
+  private clockOffsetMs = 0;
   private reading = false;
   private lastReadAt = 0;
   /** The count the shell last heard; unset at first, so a page with none waiting still says so. */
@@ -138,12 +146,19 @@ export class ApprovalController implements ReactiveController {
 
   hostConnected(): void {
     this.timer = setInterval(() => this.tick(), APPROVAL_POLL_MS);
+    this.countdownTimer = setInterval(() => {
+      if (this.approvals.length > 0 && !document.hidden) {
+        this.host.requestUpdate();
+      }
+    }, 1_000);
     document.addEventListener("visibilitychange", this.readOnReturn);
   }
 
   hostDisconnected(): void {
     clearInterval(this.timer);
     this.timer = undefined;
+    clearInterval(this.countdownTimer);
+    this.countdownTimer = undefined;
     document.removeEventListener("visibilitychange", this.readOnReturn);
   }
 
@@ -174,7 +189,7 @@ export class ApprovalController implements ReactiveController {
       notices: [...this.lateAnswers, ...this.notices],
       errors: this.errors,
       answering: this.answering,
-      nowMs: Date.now(),
+      nowMs: this.serverNow(),
       viewer: this.bridge.identity()?.username,
       decide: (id, decision) => void this.answer(id, decision),
       dismissNotice: (id) => {
@@ -215,6 +230,11 @@ export class ApprovalController implements ReactiveController {
     this.host.requestUpdate();
   }
 
+  /** Now, by the server's clock (see `clockOffsetMs`). */
+  private serverNow(): number {
+    return Date.now() + this.clockOffsetMs;
+  }
+
   async refresh(): Promise<void> {
     if (this.reading) {
       return;
@@ -230,9 +250,14 @@ export class ApprovalController implements ReactiveController {
     this.reading = true;
     this.lastReadAt = Date.now();
     try {
+      const sentAt = Date.now();
       const view = await this.bridge.api().listApprovals();
       if (generation !== this.generation) {
         return;
+      }
+      if (typeof view.nowMs === "number") {
+        // Against the middle of the round trip, so a slow answer does not skew it.
+        this.clockOffsetMs = view.nowMs - (sentAt + Date.now()) / 2;
       }
       const known = new Set(this.approvals.map((approval) => approval.id));
       const arrived = view.approvals.filter((approval) => !known.has(approval.id));
@@ -330,7 +355,7 @@ export class ApprovalController implements ReactiveController {
             // only "no longer waiting", so that one organisation cannot probe another's
             // approvals; the card's own expiry is enough to tell a lapse from the rest.
             message: t(
-              asked && Date.now() >= asked.expiresAtMs
+              asked && this.serverNow() >= asked.expiresAtMs
                 ? "governance.approvals.answerNotUsedExpired"
                 : "governance.approvals.answerNotUsed",
               { title: asked?.title ?? id },

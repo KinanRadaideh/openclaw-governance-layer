@@ -74,6 +74,28 @@ describe("a stopped governance task leaves no user turn for the next prompt to a
     },
   );
 
+  // T47 R4 after `b2d78af` (2026-12-08): the close copied the 1734 characters of a story the
+  // lock cut mid-sentence; the model read a reply it still owed and answered "what is 4+4?"
+  // with "8" and a new story, and the page showed the cut text twice.
+  it("says the request was stopped, not a copy, when the cut-off reply is already saved", async () => {
+    const d = { ...deps("user"), cutReplySaved: async () => true };
+
+    await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Once upon a time, she had" }, d);
+
+    expect(d.append.mock.calls[0]![0]).toMatchObject({
+      message: "(This request was stopped before it finished.)",
+      abortMeta: { aborted: true, origin: "rpc", runId: "run-1" },
+    });
+  });
+
+  it("nothing else changes: with no cut-off reply saved, the streamed reply is kept", async () => {
+    const d = { ...deps("user"), cutReplySaved: async () => false };
+
+    await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Counting files: 12" }, d);
+
+    expect(d.append.mock.calls[0]![0]).toMatchObject({ message: "Counting files: 12" });
+  });
+
   it("never throws: the task is already stopped, and its result must still be reported", async () => {
     const d = deps("user");
     d.append.mockRejectedValueOnce(new Error("disk full"));

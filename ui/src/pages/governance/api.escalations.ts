@@ -46,6 +46,8 @@ export type GovernanceApprovalNotice = {
 export type GovernanceApprovalsView = {
   approvals: GovernanceApproval[];
   notices: GovernanceApprovalNotice[];
+  /** The server's clock when it answered; absent from an older Gateway. */
+  nowMs?: number;
 };
 
 export type GovernancePendingDecision = {

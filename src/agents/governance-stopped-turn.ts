@@ -31,6 +31,8 @@ type SessionLocation = { cfg: OpenClawConfig; storePath: string | undefined; ses
 export type StoppedTurnDeps = {
   loadSession: (sessionKey: string, agentId: string) => SessionLocation | undefined;
   newestMessageRole: (turn: StoppedTurn, session: SessionLocation) => Promise<string | undefined>;
+  /** Whether the runner already saved the cut-off reply (the newest message, aborted). */
+  cutReplySaved?: (turn: StoppedTurn, session: SessionLocation) => Promise<boolean>;
   appendAssistant: typeof appendAssistantTranscriptMessage;
 };
 
@@ -54,16 +56,7 @@ function messageRole(event: unknown): string | undefined {
  */
 export function replayedMessageRole(event: unknown): string | undefined {
   const role = messageRole(event);
-  if (role === "toolResult") {
-    return undefined;
-  }
-  if (role === "assistant") {
-    const stopReason = (event as { message: { stopReason?: unknown } }).message.stopReason;
-    if (stopReason === "aborted" || stopReason === "error") {
-      return undefined;
-    }
-  }
-  return role;
+  return role === "toolResult" || isCutReply(event) ? undefined : role;
 }
 
 const realDeps: StoppedTurnDeps = {
@@ -88,8 +81,29 @@ const realDeps: StoppedTurnDeps = {
     );
     return found ? replayedMessageRole(found.event) : undefined;
   },
+  cutReplySaved: async (turn, session) => {
+    const found = await findTranscriptEvent(
+      {
+        sessionKey: turn.sessionKey,
+        sessionId: session.sessionId,
+        agentId: turn.agentId,
+        ...(session.storePath ? { storePath: session.storePath } : {}),
+      },
+      (event) => messageRole(event) !== undefined,
+    );
+    return found !== undefined && isCutReply(found.event);
+  },
   appendAssistant: appendAssistantTranscriptMessage,
 };
+
+/** An assistant message saved with stopReason "aborted" or "error": a reply cut off. */
+function isCutReply(event: unknown): boolean {
+  if (messageRole(event) !== "assistant") {
+    return false;
+  }
+  const stopReason = (event as { message: { stopReason?: unknown } }).message.stopReason;
+  return stopReason === "aborted" || stopReason === "error";
+}
 
 /**
  * Closes the stopped task's user turn, when nothing else did. Returns whether a turn
@@ -105,12 +119,19 @@ export async function closeStoppedGovernanceTurn(
     if (!session || (await deps.newestMessageRole(turn, session)) !== "user") {
       return false;
     }
+    // The words the model reads back as the close. When the runner already saved the cut-off
+    // reply, that reply stays on the page and the close only says the request was stopped:
+    // a copy of a story broken off mid-sentence read to the model as a reply it still owed,
+    // and "what is 4+4?" was answered "8" and then a new story (T47 R4 after `b2d78af`,
+    // 2026-12-08); the copy also showed the cut text twice on the Chat page.
+    const cutSaved = (await deps.cutReplySaved?.(turn, session)) ?? false;
+    const message = turn.replySoFar.trim() && !cutSaved ? turn.replySoFar : STOPPED_TURN_TEXT;
     const appended = await deps.appendAssistant({
       sessionKey: turn.sessionKey,
       sessionId: session.sessionId,
       storePath: session.storePath,
       agentId: turn.agentId,
-      message: turn.replySoFar.trim() ? turn.replySoFar : STOPPED_TURN_TEXT,
+      message,
       idempotencyKey: `${turn.runId}:assistant`,
       cfg: session.cfg,
       abortMeta: { aborted: true, origin: "rpc", runId: turn.runId },

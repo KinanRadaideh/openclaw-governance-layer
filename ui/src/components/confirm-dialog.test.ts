@@ -118,4 +118,24 @@ describe("showChoiceDialog", () => {
     findButton("Cancel").click();
     await expect(result).resolves.toBeNull();
   });
+
+  // T47 6k.25 (2026-12-08): the agent-delete choice ran past the bottom at 100% zoom, so the
+  // second button was reachable only zoomed out. The card scrolls within the screen.
+  it("scrolls within the screen, so every choice can be reached", async () => {
+    const result = showChoiceDialog({
+      message: "Delete this agent?",
+      choices: [
+        { value: "a", label: "First", description: "x" },
+        { value: "b", label: "Second", description: "y" },
+      ],
+    });
+    const { modal } = await getRenderedModalDialog(document.body);
+    const card = modal.querySelector<HTMLElement>(".exec-approval-card");
+
+    expect(card?.style.overflowY).toBe("auto");
+    expect(card?.style.maxHeight).toBe("calc(100dvh - 48px)");
+
+    findButton("Cancel").click();
+    await expect(result).resolves.toBeNull();
+  });
 });
