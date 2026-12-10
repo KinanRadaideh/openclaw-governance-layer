@@ -10,6 +10,7 @@ import { resetAgentGroupCacheForTests } from "./agent-group.js";
 import { tailLedger } from "./audit-ledger.js";
 import { noteChatAccountRun, noteChatCancel, resetChatAccountRuns } from "./chat-account-runs.js";
 import { observeChatEvent, resetChatTurnResultsForTests } from "./chat-turn-results.js";
+import { recordHostPrompt, resetHostPromptDuplicateGuardForTests } from "./host-prompt-audit.js";
 import { resetLedgerKeyCacheForTests } from "./ledger-key.js";
 import { lockAgent } from "./policy-store.js";
 import { seedGroupWithAgents } from "./test-group.js";
@@ -27,6 +28,7 @@ beforeEach(async () => {
   resetAgentGroupCacheForTests();
   resetChatAccountRuns();
   resetChatTurnResultsForTests();
+  resetHostPromptDuplicateGuardForTests();
   group = await seedGroupWithAgents([AGENT]);
 });
 
@@ -134,6 +136,64 @@ describe("a Chat turn's result in the ledger", () => {
     observeChatEvent({ runId: "msg-1", sessionKey: CONVERSATION, state: "final" });
     expect(await resultEntries(1)).toEqual([
       [ADMIN_ACTIONS.agentPromptResult, "UserTest", "allow", "reply delivered (0 chars)"],
+    ]);
+  });
+});
+
+// T47 6i.2 (2026-12-10, finding W): Admin1 locked zebra-quill within 5 s of UserTest's
+// "write a long story, 5000 words. take your time"; the ledger had #2990 "run stopped by the
+// kill switch after 0 chars" and no prompt entry, because a Chat prompt is recorded when its
+// turn starts and the lock stopped the run before that.
+describe("a Chat prompt stopped before its turn started", () => {
+  const STORY = "write a long story, 5000 words. take your time";
+  const TRAIL = new Set<string>([ADMIN_ACTIONS.agentPrompt, ADMIN_ACTIONS.agentPromptResult]);
+
+  async function trail(expected: number) {
+    let entries: Awaited<ReturnType<typeof tailLedger>> = [];
+    await vi.waitFor(async () => {
+      entries = (await tailLedger(group, 50)).filter((entry) => TRAIL.has(entry.toolName ?? ""));
+      expect(entries.length).toBe(expected);
+    });
+    return entries.map((entry) => [entry.toolName, entry.actor, entry.resource]);
+  }
+
+  it("records what was asked, then that the kill switch stopped it", async () => {
+    noteChatAccountRun("msg-w", USER, Date.now(), [CONVERSATION], [], STORY);
+    await lockAgent(group, AGENT);
+    observeChatEvent({ runId: "msg-w", sessionKey: CONVERSATION, state: "aborted" });
+    expect(await trail(2)).toEqual([
+      [ADMIN_ACTIONS.agentPrompt, "UserTest", `prompt via webchat: ${STORY}`],
+      [ADMIN_ACTIONS.agentPromptResult, "UserTest", "run stopped by the kill switch after 0 chars"],
+    ]);
+  });
+
+  it("writes no second prompt entry for a turn that recorded its own", async () => {
+    noteChatAccountRun("msg-w", USER, Date.now(), [CONVERSATION], [], STORY);
+    // The turn starts and records the prompt, reading the gate's note.
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: STORY,
+      channel: "webchat",
+      runId: "msg-w",
+      sessionKey: CONVERSATION,
+    });
+    observeChatEvent({
+      runId: "msg-w",
+      sessionKey: CONVERSATION,
+      state: "final",
+      message: reply("a story"),
+    });
+    expect(await trail(2)).toEqual([
+      [ADMIN_ACTIONS.agentPrompt, "UserTest", `prompt via webchat: ${STORY}`],
+      [ADMIN_ACTIONS.agentPromptResult, "UserTest", "reply delivered (7 chars)"],
+    ]);
+  });
+
+  it("changes nothing when the gate noted no message text", async () => {
+    noteChatAccountRun("msg-n", USER, Date.now(), [CONVERSATION]);
+    observeChatEvent({ runId: "msg-n", sessionKey: CONVERSATION, state: "aborted" });
+    expect(await trail(1)).toEqual([
+      [ADMIN_ACTIONS.agentPromptResult, "UserTest", "run cancelled after 0 chars"],
     ]);
   });
 });

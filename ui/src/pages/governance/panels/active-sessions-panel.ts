@@ -12,6 +12,7 @@ import {
   renderSettingsStatus,
 } from "../../../components/settings-ui.ts";
 import { t } from "../../../i18n/index.ts";
+import type { GovernancePromptRun } from "../api.ts";
 import { renderPostureToggle, type ActiveSessionsProps } from "./agent-panels.ts";
 import { formatDuration, startedByFromSessionKey } from "./format.ts";
 import {
@@ -19,6 +20,26 @@ import {
   renderPromptRunNotices,
   renderPromptRunRows,
 } from "./prompt-run-controls.ts";
+
+/** A conversation of OpenClaw's Chat page: `agent:<id>:chat-<account>[:<chat>]`. */
+function isChatPageConversation(sessionKey: string): boolean {
+  return /^agent:[^:]+:chat-[^:]+/i.test(sessionKey);
+}
+
+/** A Chat-page task as the Cancel control reads a Talk task. */
+function chatPageRun(entry: {
+  runId: string;
+  agentId: string;
+  runningForSeconds: number;
+}): GovernancePromptRun {
+  return {
+    runId: entry.runId,
+    agentId: entry.agentId,
+    username: "",
+    startedAt: Date.now() - entry.runningForSeconds * 1000,
+    ownedByRequester: false,
+  };
+}
 
 export function renderActiveSessionsSection(
   props: ActiveSessionsProps,
@@ -101,8 +122,13 @@ export function renderActiveSessionsSection(
                 const run = props.promptRunControls?.runs.find(
                   (candidate) => candidate.runId === entry.runId,
                 );
-                return run && props.promptRunControls
-                  ? renderPromptRunControl(run, props.promptRunControls)
+                if (run && props.promptRunControls) {
+                  return renderPromptRunControl(run, props.promptRunControls);
+                }
+                // A task sent from OpenClaw's Chat page has Talk's Cancel too, through the same
+                // route, so stopping it does not take Stop agent's lock (T47 finding X).
+                return props.promptRunControls && isChatPageConversation(entry.sessionKey)
+                  ? renderPromptRunControl(chatPageRun(entry), props.promptRunControls)
                   : nothing;
               })()}
               ${

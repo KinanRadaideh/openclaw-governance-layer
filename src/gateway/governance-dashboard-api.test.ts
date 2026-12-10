@@ -13,7 +13,13 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearAgentRunner, registerAgentRunner } from "../governance/agent-runner.js";
-import { addRule, savePolicy } from "../governance/policy-store.js";
+import {
+  noteChatAccountRun,
+  resetChatAccountRuns,
+  takeChatCancel,
+} from "../governance/chat-account-runs.js";
+import { clearChatRunCanceller, registerChatRunCanceller } from "../governance/chat-run-cancel.js";
+import { addRule, loadPolicy, savePolicy } from "../governance/policy-store.js";
 import { defaultPolicyDocument } from "../governance/policy-types.js";
 import {
   beginPromptRun,
@@ -989,5 +995,63 @@ describe("authoring an access-narrowed rule", () => {
     // existed still reads identically.
     expect(body.effect).toBeUndefined();
     expect(body.access).toBeUndefined();
+  });
+});
+
+// T47 finding X (2026-12-10): a task sent from OpenClaw's Chat page had no Cancel in Active
+// agent sessions, only Stop agent, which locks the agent. The same route as Talk's Cancel now
+// stops it, under Talk's rules.
+describe("Cancel for a Chat-page task", () => {
+  const CONVERSATION = "agent:agent-a:chat-user";
+  const stopped: Array<{ runId: string; notice: string }> = [];
+
+  beforeEach(() => {
+    stopped.length = 0;
+    resetChatAccountRuns();
+    noteChatAccountRun("chat-run", { name: "user", role: "user" }, Date.now(), [CONVERSATION]);
+    registerChatRunCanceller({
+      find: async (runId) =>
+        runId === "chat-run" ? { agentId: "agent-a", sessionKey: CONVERSATION } : undefined,
+      stop: async (runId, _sessionKey, notice) => {
+        stopped.push({ runId, notice });
+        return true;
+      },
+    });
+  });
+
+  afterEach(() => {
+    clearChatRunCanceller();
+    resetChatAccountRuns();
+  });
+
+  it("lets an Administrator stop one Chat-page task without locking its agent", async () => {
+    expect(
+      await call("POST", "agent/cancel", session("administrator"), { runId: "chat-run" }),
+    ).toEqual({ status: 200, body: { cancelled: true, runId: "chat-run", agentId: "agent-a" } });
+    expect(stopped).toEqual([
+      { runId: "chat-run", notice: "⚠️ The prompt was cancelled by administrator." },
+    ]);
+    // Who pressed is noted for the stopped run's ledger entries, as the Chat page's own Stop.
+    expect(takeChatCancel(CONVERSATION)).toEqual({ name: "administrator", role: "administrator" });
+    expect((await loadPolicy(TEST_GROUP)).lockedAgents).toEqual([]);
+  });
+
+  it("lets a User stop their own Chat-page task and no one else's", async () => {
+    expect(
+      (await call("POST", "agent/cancel", session("user", ["agent-a"]), { runId: "chat-run" }))
+        .status,
+    ).toBe(200);
+    noteChatAccountRun("chat-run", { name: "other", role: "user" }, Date.now(), [CONVERSATION]);
+    const other = session("user", ["agent-a"]);
+    other.username = "someone";
+    expect((await call("POST", "agent/cancel", other, { runId: "chat-run" })).status).toBe(403);
+    expect(stopped).toHaveLength(1);
+  });
+
+  it("still says a task that is not running is not running", async () => {
+    expect(
+      (await call("POST", "agent/cancel", session("administrator"), { runId: "gone" })).status,
+    ).toBe(404);
+    expect(stopped).toEqual([]);
   });
 });

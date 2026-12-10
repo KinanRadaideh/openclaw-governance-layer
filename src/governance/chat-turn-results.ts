@@ -14,6 +14,7 @@
 // reply's length is recorded, never its words, as Talk does.
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { parseAgentSessionKey } from "../sessions/session-key-utils.js";
+import { INTERNAL_MESSAGE_CHANNEL } from "../utils/message-channel-constants.js";
 import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
 import { sanitizePromptForAudit } from "./agent-conversation.js";
 import { resolveAgentGroup } from "./agent-group.js";
@@ -21,7 +22,9 @@ import {
   type ChatAccount,
   chatAccountForConversation,
   takeChatCancel,
+  unrecordedChatPrompt,
 } from "./chat-account-runs.js";
+import { recordHostPrompt } from "./host-prompt-audit.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
 import { loadPolicy } from "./policy-store.js";
 
@@ -148,19 +151,37 @@ export function observeChatEvent(payload: unknown, now = Date.now()): void {
     return;
   }
   const cancelledBy = state === "aborted" ? takeChatCancel(sessionKey, now) : undefined;
-  void recordChatTurnResult({
-    account,
-    agentId,
-    runId,
-    state,
-    replyLength: replyText(event.message).length,
-    ...(typeof event.errorMessage === "string" ? { errorMessage: event.errorMessage } : {}),
-    ...(cancelledBy ? { cancelledBy } : {}),
-    ...(typeof event.stopReason === "string" ? { stopReason: event.stopReason } : {}),
-  }).catch((err: unknown) => {
-    recordedRuns.delete(runId);
-    log.warn(`could not record a Chat turn's result in the ledger: ${String(err)}`);
-  });
+  // A run that ended before its turn started (stopped while being prepared) never had its
+  // prompt recorded: it is recorded now, before its result (T47 6i.2, finding W).
+  const unrecorded = unrecordedChatPrompt(runId, now);
+  const recordPrompt = async () => {
+    if (unrecorded !== undefined) {
+      await recordHostPrompt({
+        agentId,
+        message: unrecorded,
+        channel: INTERNAL_MESSAGE_CHANNEL,
+        runId,
+        sessionKey,
+      });
+    }
+  };
+  void recordPrompt()
+    .then(() =>
+      recordChatTurnResult({
+        account,
+        agentId,
+        runId,
+        state,
+        replyLength: replyText(event.message).length,
+        ...(typeof event.errorMessage === "string" ? { errorMessage: event.errorMessage } : {}),
+        ...(cancelledBy ? { cancelledBy } : {}),
+        ...(typeof event.stopReason === "string" ? { stopReason: event.stopReason } : {}),
+      }),
+    )
+    .catch((err: unknown) => {
+      recordedRuns.delete(runId);
+      log.warn(`could not record a Chat turn's result in the ledger: ${String(err)}`);
+    });
 }
 
 /** Test-only: forget which runs were recorded. */

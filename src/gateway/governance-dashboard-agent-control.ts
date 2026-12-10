@@ -625,6 +625,27 @@ export async function handleGovernanceAgentControlRoutes(
       // the organisation's roster, passed here.
       groupAgentIds: (await listAgents(groupId)).map((agent) => agent.id),
     });
+    // Not one of Talk's tasks: one sent from OpenClaw's Chat page, under the same rules; its
+    // ledger entries are written as the Chat page's own Stop has them (T47 finding X).
+    if (!outcome.cancelled && outcome.reason === "not-found") {
+      const { cancelChatRun } = await import("../governance/chat-run-cancel.js");
+      const chat = await cancelChatRun({
+        runId: runId.trim(),
+        by: { name: session.username, role: session.role },
+        mayCancelOthers: canManageGlobalPolicy(actor),
+        groupAgentIds: (await listAgents(groupId)).map((agent) => agent.id),
+      });
+      if (chat.cancelled) {
+        sendJson(res, 200, { cancelled: true, runId: runId.trim(), agentId: chat.agentId });
+        return true;
+      }
+      if (chat.reason === "forbidden") {
+        sendJson(res, 403, {
+          error: { message: "That prompt belongs to another account", type: "forbidden" },
+        });
+        return true;
+      }
+    }
     if (!outcome.cancelled) {
       if (outcome.reason === "forbidden") {
         sendJson(res, 403, {

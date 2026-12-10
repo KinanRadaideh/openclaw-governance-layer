@@ -26,6 +26,7 @@ import {
 } from "./governance-agent-termination.js";
 import { installGovernanceChatConversationRemover } from "./governance-chat-conversation-removal.js";
 import { canReceiveGovernedChatEvent } from "./governance-chat-gate.js";
+import { installGovernanceChatRunCanceller } from "./governance-chat-run-cancel.js";
 import { installGovernanceHostAgentDeleter } from "./governance-host-agent-deletion.js";
 import type { HooksConfigResolved } from "./hooks.js";
 import type { AuthorizedGatewayHttpRequest } from "./http-auth-utils.js";
@@ -567,6 +568,8 @@ export async function createGatewayRuntimeState(params: {
   // And OpenClaw's own `sessions.delete` for a deleted account's Chat page conversations, which
   // are named after the username and would otherwise go to the next holder of the name (T47 6m.6).
   installGovernanceChatConversationRemover(() => params.getGatewayRequestContext?.());
+  // Cancel for a Chat-page task from the governance page (T47 finding X).
+  installGovernanceChatRunCanceller(() => params.getGatewayRequestContext?.());
 
   return {
     httpServer,

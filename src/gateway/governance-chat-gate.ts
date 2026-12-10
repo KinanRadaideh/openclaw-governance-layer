@@ -472,6 +472,13 @@ function idempotencyKeyOf(params: unknown): string | undefined {
   return typeof key === "string" && key ? key : undefined;
 }
 
+/** A turn request's message text, noted for a run stopped before its turn (T47 finding W). */
+function messageOf(params: unknown): string | undefined {
+  const message =
+    params && typeof params === "object" ? (params as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message.trim() ? message : undefined;
+}
+
 function refusal(message: string): ErrorShape {
   return errorShape(ErrorCodes.FORBIDDEN, message);
 }
@@ -755,6 +762,7 @@ export async function governChatRequest(input: {
       Date.now(),
       keys,
       attachmentFacts(params),
+      messageOf(params),
     );
   }
   // Stop, noted so the stopped run's ledger entries name who stopped it, as Talk's Cancel does.

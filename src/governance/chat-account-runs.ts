@@ -21,7 +21,16 @@ export type ChatAttachmentFact = {
   sha256: string;
 };
 
-type RunNote = { account: ChatAccount; at: number; attachments?: readonly ChatAttachmentFact[] };
+type RunNote = {
+  account: ChatAccount;
+  at: number;
+  attachments?: readonly ChatAttachmentFact[];
+  /** The message's text, for a run stopped before its turn recorded it (T47 finding W). */
+  message?: string;
+};
+
+/** A noted message is kept up to this many characters; the ledger entry cuts it sooner. */
+const MAX_NOTED_MESSAGE = 16 * 1024;
 
 const MAX_ENTRIES = 1000;
 const TTL_MS = 10 * 60 * 1000;
@@ -86,11 +95,17 @@ export function noteChatAccountRun(
   now = Date.now(),
   sessionKeys: readonly string[] = [],
   attachments: readonly ChatAttachmentFact[] = [],
+  message?: string,
 ): void {
   const id = runId.trim();
   if (id) {
     runs.delete(id);
-    runs.set(id, { account, at: now, ...(attachments.length > 0 ? { attachments } : {}) });
+    runs.set(id, {
+      account,
+      at: now,
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(message ? { message: message.slice(0, MAX_NOTED_MESSAGE) } : {}),
+    });
   }
   for (const key of sessionKeys) {
     const conversation = conversationId(key);
@@ -157,6 +172,21 @@ export function takeChatRunNote(
     account: entry.account,
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
   };
+}
+
+/**
+ * The text of the Chat message that started run `runId`, when the run's turn never recorded
+ * it: the note is still unread, because `recordHostPrompt` reads it when the turn starts.
+ * A run stopped in its first seconds (a Lock down while the turn is being prepared) ends
+ * before that, and its result entry alone never said what was asked (T47 6i.2, finding W,
+ * 2026-12-10). Not read: `recordHostPrompt` reads the note itself.
+ */
+export function unrecordedChatPrompt(
+  runId: string | undefined,
+  now = Date.now(),
+): string | undefined {
+  const entry = runId?.trim() ? runs.get(runId.trim()) : undefined;
+  return entry && now - entry.at <= TTL_MS ? entry.message : undefined;
 }
 
 /** The files noted for conversation `sessionKey`'s first message (`sessions.create`); read once. */
