@@ -43,7 +43,7 @@ import {
   stripToolResultDetails,
 } from "../session-transcript-repair.js";
 import type { SessionManager } from "../sessions/index.js";
-import { stoppedTurnReplayNote } from "../stopped-turn-replay.js";
+import { closesStoppedTurn, markStoppedRequest } from "../stopped-turn-replay.js";
 import { STREAM_ERROR_FALLBACK_TEXT } from "../stream-message-shared.js";
 import {
   extractToolCallsFromAssistant,
@@ -325,10 +325,10 @@ export function normalizeAssistantReplayContent(messages: AgentMessage[]): Agent
     if (isTranscriptOnlyOpenClawAssistantMessage(message)) {
       // Drop from the in-memory replay copy; the persisted JSONL keeps the
       // entry so user-facing transcript surfaces are unchanged. A stopped
-      // turn's close is kept as a note, so the model does not redo it.
-      const stoppedNote = stoppedTurnReplayNote(message);
-      if (stoppedNote) {
-        out.push(stoppedNote);
+      // turn's close marks the request it closes instead, so the model does
+      // not redo it and has no sentence of its own to copy (T47 B).
+      if (closesStoppedTurn(message)) {
+        markStoppedRequest(out);
       }
       touched = true;
       continue;
