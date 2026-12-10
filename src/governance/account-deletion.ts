@@ -108,6 +108,9 @@ export async function finishDeletedAccount(
   const what =
     (purged
       ? `, ${purged.conversationTurns} conversation turn(s) removed` +
+        (purged.chatConversations > 0
+          ? `, ${purged.chatConversations} Chat conversation(s) deleted`
+          : "") +
         (purged.hadAskOverride ? ", escalation override cleared" : "")
       : "") + (cleanupError ? `; cleanup not finished yet (${cleanupError})` : "");
   let auditError: string | undefined;

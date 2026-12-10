@@ -235,6 +235,18 @@ async function readJsonOrUndefined(path) {
   }
 }
 
+/** Saves what this checker remembers; a failure is said, not thrown. */
+async function writeAnchors(anchorPath, anchors) {
+  try {
+    await mkdir(dirname(anchorPath), { recursive: true });
+    await writeFile(anchorPath, JSON.stringify(anchors, null, 2));
+  } catch (err) {
+    console.log(
+      `\ncould not remember the signing key in ${anchorPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 /**
  * Every check the product makes, in the order it makes them.
  *
@@ -719,11 +731,21 @@ async function main() {
   if (!lineage) {
     console.log("signed history: none (no dashboard has begun signing on this installation)");
     if (anchor) {
-      signingBroken = true;
       anchorHolds = false;
-      console.log(
-        `  SIGNED HISTORY BROKEN: this checker remembers the signing key of period ${anchor.period} (seen ${anchor.seenAt}), and the installation now has no signing history at all`,
-      );
+      const problem = `this checker remembers the signing key of period ${anchor.period} (seen ${anchor.seenAt}), and the installation now has no signing history at all`;
+      // The flag works here too (T89 2.6, 2026-12-10: it was ignored, and nothing said it exists).
+      if (args.acceptSigningHistory) {
+        console.log(
+          `  ACCEPTED (--accept-signing-history): ${problem}; this checker forgets that key and remembers the next one the dashboard signs with`,
+        );
+      } else {
+        signingBroken = true;
+        console.log(`  SIGNED HISTORY BROKEN: ${problem}`);
+        console.log(
+          "  If this installation was restored, reinstalled or lost its signing key, and you have " +
+            "established that, run again with --accept-signing-history to trust it as it now is.",
+        );
+      }
     }
   } else {
     const running = lineage.current;
@@ -951,14 +973,12 @@ async function main() {
       // Heads of groups this run did not check (`--group`) are kept as they were.
       heads: { ...(args.acceptSigningHistory ? {} : anchor?.heads), ...seenHeads },
     };
-    try {
-      await mkdir(dirname(anchorPath), { recursive: true });
-      await writeFile(anchorPath, JSON.stringify(anchors, null, 2));
-    } catch (err) {
-      console.log(
-        `\ncould not remember the signing key in ${anchorPath}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    await writeAnchors(anchorPath, anchors);
+  } else if (!lineage && anchor && args.acceptSigningHistory && !args.noAnchor) {
+    // No history to move onto: the key given up is forgotten, so the next run remembers the
+    // first period the dashboard signs instead of refusing it.
+    delete anchors[anchorKey];
+    await writeAnchors(anchorPath, anchors);
   }
   if (signingBroken) {
     anyBroken = true;

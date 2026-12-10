@@ -274,6 +274,38 @@ describe("the offline checker and the signed history", () => {
     expect((await script()).code).toBe(0);
   });
 
+  // T89 2.5 and 2.6 (VPS, 2026-12-10): with the signing folder gone, the checker said BROKEN, as
+  // it should; but `--accept-signing-history` was ignored there (still BROKEN, exit 1) and nothing
+  // said the flag exists.
+  it("lets a person accept a signing history that is gone entirely, and says how", async () => {
+    await threePeriods();
+    expect((await script()).code).toBe(0);
+    const before = await readFile(anchorFile, "utf8");
+
+    await rm(ledgerSigningDir(), { recursive: true });
+    resetLedgerSigningForTests();
+
+    const refused = await script();
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toContain("the installation now has no signing history at all");
+    expect(refused.stdout).toContain("run again with --accept-signing-history");
+    expect(await readFile(anchorFile, "utf8")).toBe(before);
+
+    const accepted = await script("--accept-signing-history");
+    expect(accepted.code).toBe(0);
+    expect(accepted.stdout).toContain("ACCEPTED (--accept-signing-history)");
+    expect(JSON.parse(await readFile(anchorFile, "utf8")).installation).toBeUndefined();
+
+    // The dashboard signs again; the checker remembers that history from its first period. (The
+    // statements the lost periods signed still cannot be vouched for, which the verifier reports
+    // as it always has: their keys went with the folder.)
+    await ensureLedgerSigning();
+    const next = await script();
+    expect(next.stdout).toContain("This run remembers period 1");
+    expect(next.stdout).not.toContain("no signing history at all");
+    expect(JSON.parse(await readFile(anchorFile, "utf8")).installation.period).toBe(1);
+  });
+
   it("refuses a rebuilt history that copies the remembered period's key in", async () => {
     await append("one");
     await ensureLedgerSigning();

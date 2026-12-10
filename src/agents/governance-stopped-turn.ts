@@ -16,6 +16,14 @@ import { logWarn } from "../logger.js";
 
 /** What the model reads back when nothing had streamed before the stop. */
 const STOPPED_TURN_TEXT = "(This request was stopped before it finished.)";
+/**
+ * How long the close waits for the runner's own save of a cut-off reply. The runner writes the
+ * turn when its run winds down, after the Chat turn has already settled: on the VPS the close
+ * read the transcript first, found no cut reply, and saved its copy one row after the runner's
+ * (T47 R4 on `8a94c6b`, 2026-12-09). Live, the runner's save came within the same second.
+ */
+const CUT_REPLY_WAIT_MS = 5000;
+const CUT_REPLY_POLL_MS = 100;
 
 export type StoppedTurn = {
   agentId: string;
@@ -34,7 +42,14 @@ export type StoppedTurnDeps = {
   /** Whether the runner already saved the cut-off reply (the newest message, aborted). */
   cutReplySaved?: (turn: StoppedTurn, session: SessionLocation) => Promise<boolean>;
   appendAssistant: typeof appendAssistantTranscriptMessage;
+  /** Waits between looks for the runner's save; injectable so tests need not wait. */
+  sleep?: (ms: number) => Promise<void>;
 };
+
+const sleepFor = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 function messageRole(event: unknown): string | undefined {
   if (!event || typeof event !== "object" || Array.isArray(event)) {
@@ -106,6 +121,31 @@ function isCutReply(event: unknown): boolean {
 }
 
 /**
+ * Whether the runner saved the cut-off reply, waiting up to `CUT_REPLY_WAIT_MS` for its save
+ * while the stopped request is still the newest message.
+ */
+async function cutReplyArrives(
+  turn: StoppedTurn,
+  session: SessionLocation,
+  deps: StoppedTurnDeps,
+): Promise<boolean> {
+  const cutReplySaved = deps.cutReplySaved;
+  if (!cutReplySaved) {
+    return false;
+  }
+  const sleep = deps.sleep ?? sleepFor;
+  for (let waited = 0; ; waited += CUT_REPLY_POLL_MS) {
+    if (await cutReplySaved(turn, session)) {
+      return true;
+    }
+    if (waited >= CUT_REPLY_WAIT_MS || (await deps.newestMessageRole(turn, session)) !== "user") {
+      return false;
+    }
+    await sleep(CUT_REPLY_POLL_MS);
+  }
+}
+
+/**
  * Closes the stopped task's user turn, when nothing else did. Returns whether a turn
  * was written. Never throws: the task is already stopped, and the dashboard still
  * has to be told so.
@@ -119,12 +159,17 @@ export async function closeStoppedGovernanceTurn(
     if (!session || (await deps.newestMessageRole(turn, session)) !== "user") {
       return false;
     }
-    // The words the model reads back as the close. When the runner already saved the cut-off
-    // reply, that reply stays on the page and the close only says the request was stopped:
-    // a copy of a story broken off mid-sentence read to the model as a reply it still owed,
-    // and "what is 4+4?" was answered "8" and then a new story (T47 R4 after `b2d78af`,
-    // 2026-12-08); the copy also showed the cut text twice on the Chat page.
-    const cutSaved = (await deps.cutReplySaved?.(turn, session)) ?? false;
+    // The words the model reads back as the close. When the runner saved the cut-off reply,
+    // that reply stays on the page and the close only says the request was stopped: a copy of
+    // a story broken off mid-sentence read to the model as a reply it still owed, and "what is
+    // 4+4?" was answered "8" and then a new story (T47 R4 after `b2d78af`, 2026-12-08); the
+    // copy also showed the cut text twice on the Chat page. Something streamed, so the runner
+    // will save it: its save is waited for, not looked for once (T47 R4 on `8a94c6b`).
+    const cutSaved = turn.replySoFar.trim() ? await cutReplyArrives(turn, session, deps) : false;
+    // A reply the runner finished while the close waited closes the turn itself.
+    if (!cutSaved && (await deps.newestMessageRole(turn, session)) !== "user") {
+      return false;
+    }
     const message = turn.replySoFar.trim() && !cutSaved ? turn.replySoFar : STOPPED_TURN_TEXT;
     const appended = await deps.appendAssistant({
       sessionKey: turn.sessionKey,

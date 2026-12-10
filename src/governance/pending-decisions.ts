@@ -22,6 +22,7 @@ import { withFileLock } from "./file-lock.js";
 import { newGovernanceId } from "./ids.js";
 import { pendingDecisionsFilePath, ensureGroupDir } from "./paths.js";
 import type { ResourceKind } from "./policy-types.js";
+import { resolveGovernedTool } from "./resource-extraction.js";
 import type { GovernanceRole } from "./roles.js";
 import { writeGovernanceJson } from "./state-file.js";
 
@@ -321,6 +322,22 @@ export async function recordTimedOutEscalation(
     await writeGovernanceJson(pendingDecisionsFilePath(groupId), file);
     return decision;
   });
+}
+
+/**
+ * The direction a held path question asked for: the one it recorded, else the one its tool
+ * always has (`read`, `grep`, `find`, `ls` read; `write`, `edit`, `apply_patch` write). A row
+ * held before the direction was recorded (2026-11-28) has none, and "Would allow" on a lapsed
+ * `read /etc/hostname` held on 11-27 filed, and an Administrator approved, a read + write rule
+ * (T47 6j.1, 2026-12-10). Undefined for a tool with no fixed direction, as before.
+ */
+export function heldQuestionAccess(
+  question: Pick<PendingDecision, "access" | "resourceKind" | "toolName">,
+): "read" | "write" | undefined {
+  if (question.access || question.resourceKind !== "path") {
+    return question.access;
+  }
+  return resolveGovernedTool(question.toolName)?.access;
 }
 
 /**

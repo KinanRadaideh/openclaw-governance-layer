@@ -215,3 +215,49 @@ describe("a rule request that outlives its agent (finding 366, and the name reus
     expect(approved.status).toBe(200);
   });
 });
+
+// T47 6j.1 (2026-12-10): "Would allow" on a `read /etc/hostname` held on 2026-11-27, before held
+// questions recorded their direction, filed "path (read + write)", and the approved rule let the
+// agent write the file it had only asked to read.
+describe("a held read question with no recorded direction (T47 6j.1)", () => {
+  it("files a rule request for a read, not read + write", async () => {
+    const held = await recordTimedOutEscalation(groupId, {
+      agentId: "agent-a",
+      sessionKey: governanceSessionKey("agent-a", "lina"),
+      toolName: "read",
+      resourceKind: "path",
+      resource: "/etc/hostname",
+      waitedMs: 0,
+    });
+    expect(held.access).toBeUndefined();
+
+    const answered = await call("pending-decisions/decide", session("administrator", "ada"), {
+      id: held.id,
+      allow: true,
+    });
+
+    expect(answered.status).toBe(200);
+    const [proposal] = await listRuleRequests(groupId);
+    expect(proposal).toMatchObject({ resourceKind: "path", access: "read" });
+  });
+
+  it("nothing else changes: a command question files no direction", async () => {
+    const held = await recordTimedOutEscalation(groupId, {
+      agentId: "agent-a",
+      sessionKey: governanceSessionKey("agent-a", "lina"),
+      toolName: "exec",
+      resourceKind: "command",
+      resource: "hostname",
+      waitedMs: 0,
+    });
+
+    await call("pending-decisions/decide", session("administrator", "ada"), {
+      id: held.id,
+      allow: true,
+    });
+
+    const [proposal] = await listRuleRequests(groupId);
+    expect(proposal?.resourceKind).toBe("command");
+    expect(proposal?.access).toBeUndefined();
+  });
+});

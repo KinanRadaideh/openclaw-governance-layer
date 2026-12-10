@@ -35,6 +35,7 @@
 // the ledger while removing everything around it. This module removes the
 // working copies that answer questions about a *name*; the tamper-evident
 // record of what a *person* did stays.
+import { forgetAccountChatConversations } from "./account-chat-conversations.js";
 import { forgetAccountConversations } from "./agent-conversation.js";
 import { forgetLoginThrottle } from "./login-throttle.js";
 import { clearUserAskOverride } from "./policy-store.js";
@@ -43,6 +44,12 @@ import { clearUserAskOverride } from "./policy-store.js";
 export type PurgedAccountState = {
   /** Turns dropped from the conversation store, across every agent. */
   conversationTurns: number;
+  /**
+   * Conversations on OpenClaw's own Chat page deleted, across every agent. They are named after
+   * the username too (`chat-<name>`), and a recreated `deltest2` read its predecessor's in full
+   * (T47 6m.6, 2026-12-09).
+   */
+  chatConversations: number;
   /** Whether Root had an escalation override set for this account name. */
   hadAskOverride: boolean;
 };
@@ -66,9 +73,10 @@ export async function purgeAccountState(
 ): Promise<PurgedAccountState> {
   const conversationTurns = await forgetAccountConversations(groupId, username);
   const hadAskOverride = await clearUserAskOverride(groupId, username);
+  const chatConversations = await forgetAccountChatConversations(username);
   // Last, and outside the two awaits above only in the sense that it cannot
   // fail: an in-memory map delete. Ordered after the durable stores so a throw
   // from either leaves the throttle entry in place rather than half-purged.
   forgetLoginThrottle(username);
-  return { conversationTurns, hadAskOverride };
+  return { conversationTurns, chatConversations, hadAskOverride };
 }

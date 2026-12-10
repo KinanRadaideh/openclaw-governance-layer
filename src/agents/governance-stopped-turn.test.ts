@@ -26,6 +26,7 @@ function deps(newestRole: "user" | "assistant" | undefined): StoppedTurnDeps & {
     }),
     newestMessageRole: async () => newestRole,
     appendAssistant: append,
+    sleep: async () => {},
   };
 }
 
@@ -94,6 +95,65 @@ describe("a stopped governance task leaves no user turn for the next prompt to a
     await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Counting files: 12" }, d);
 
     expect(d.append.mock.calls[0]![0]).toMatchObject({ message: "Counting files: 12" });
+  });
+
+  // T47 R4 on `8a94c6b` (2026-12-09): the Chat turn settled before the runner saved its cut-off
+  // reply, so the close found none, saved a copy one row after the runner's, and "what is 2+2?"
+  // was answered "4" and then a new story.
+  it("waits for the runner's save of the cut-off reply, then says the request was stopped", async () => {
+    let looks = 0;
+    const sleep = vi.fn(async () => {});
+    const d = {
+      ...deps("user"),
+      sleep,
+      cutReplySaved: async () => ++looks >= 4,
+    };
+
+    await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Here is a new tale. She had" }, d);
+
+    expect(sleep).toHaveBeenCalledTimes(3);
+    expect(d.append).toHaveBeenCalledTimes(1);
+    expect(d.append.mock.calls[0]![0]).toMatchObject({
+      message: "(This request was stopped before it finished.)",
+    });
+  });
+
+  it("stops waiting after five seconds and keeps the streamed reply, as before", async () => {
+    const sleep = vi.fn(async (_ms: number) => {});
+    const d = { ...deps("user"), sleep, cutReplySaved: async () => false };
+
+    await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Counting files: 12" }, d);
+
+    const waitedMs = sleep.mock.calls.reduce((total, [ms]) => total + ms, 0);
+    expect(waitedMs).toBe(5000);
+    expect(d.append.mock.calls[0]![0]).toMatchObject({ message: "Counting files: 12" });
+  });
+
+  it("writes nothing when the runner finishes the reply while the close waits", async () => {
+    let looks = 0;
+    const d = {
+      ...deps("user"),
+      newestMessageRole: async () => (++looks > 2 ? ("assistant" as const) : ("user" as const)),
+      cutReplySaved: async () => false,
+    };
+
+    await closeStoppedGovernanceTurn({ ...stopped, replySoFar: "Once upon a time" }, d);
+
+    expect(d.append).not.toHaveBeenCalled();
+  });
+
+  it("does not wait when nothing had streamed", async () => {
+    const sleep = vi.fn(async () => {});
+    const cutReplySaved = vi.fn(async () => false);
+    const d = { ...deps("user"), sleep, cutReplySaved };
+
+    await closeStoppedGovernanceTurn(stopped, d);
+
+    expect(cutReplySaved).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+    expect(d.append.mock.calls[0]![0]).toMatchObject({
+      message: "(This request was stopped before it finished.)",
+    });
   });
 
   it("never throws: the task is already stopped, and its result must still be reported", async () => {

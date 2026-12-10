@@ -47,6 +47,7 @@ import { projectLedgerForActor } from "../governance/ledger-view.js";
 import { INSTALLATION_LEDGER_GROUP } from "../governance/paths.js";
 import {
   decidePendingDecision,
+  heldQuestionAccess,
   listPendingDecisions,
   readPendingDecisions,
   type PendingDecision,
@@ -383,6 +384,7 @@ export async function handleGovernanceOversightRoutes(
     // is not one of them has no rule that could be written for it, so no
     // proposal is filed — silence here is correct, and the judgement is still
     // recorded above.
+    const heldAccess = decided ? heldQuestionAccess(decided) : undefined;
     const proposal =
       decided && allow && isResourceKind(decided.resourceKind)
         ? await proposeRuleFromEscalation(groupId, {
@@ -390,8 +392,9 @@ export async function handleGovernanceOversightRoutes(
             resourceKind: decided.resourceKind,
             resource: decided.resource,
             toolName: decided.toolName,
-            // The direction the held question recorded (T47 6b.4): absent, a request grants both.
-            ...(decided.access ? { access: decided.access } : {}),
+            // The direction the held question asked for (T47 6b.4), from its tool when it was
+            // held before the direction was recorded (6j.1): absent, a request grants both.
+            ...(heldAccess ? { access: heldAccess } : {}),
             // Stored redacted: no rule request can be built from it (finding 454).
             containsSecret: decided.containsSecret === true,
             // The account that pressed Would allow, named on the proposal (C15).

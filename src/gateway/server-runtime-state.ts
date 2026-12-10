@@ -24,6 +24,7 @@ import {
   installGovernanceActiveSessions,
   installGovernanceAgentTerminator,
 } from "./governance-agent-termination.js";
+import { installGovernanceChatConversationRemover } from "./governance-chat-conversation-removal.js";
 import { canReceiveGovernedChatEvent } from "./governance-chat-gate.js";
 import { installGovernanceHostAgentDeleter } from "./governance-host-agent-deletion.js";
 import type { HooksConfigResolved } from "./hooks.js";
@@ -563,6 +564,9 @@ export async function createGatewayRuntimeState(params: {
   // (decision C13). Beside the kill switch for the same reason: a Gateway capability the
   // governance layer reaches through a seam, read per call from the live context.
   installGovernanceHostAgentDeleter(() => params.getGatewayRequestContext?.());
+  // And OpenClaw's own `sessions.delete` for a deleted account's Chat page conversations, which
+  // are named after the username and would otherwise go to the next holder of the name (T47 6m.6).
+  installGovernanceChatConversationRemover(() => params.getGatewayRequestContext?.());
 
   return {
     httpServer,
