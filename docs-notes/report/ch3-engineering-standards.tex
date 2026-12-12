@@ -1,0 +1,140 @@
+% ---------------------------------------------------------------------
+% Chapter 3, Section 3.4: Discussion of Engineering Standards.
+% Rewritten 2026-12-10 to docs-notes/WRITING-GUIDE.md (section formula,
+% limitations rule, numbers rule). This text is also in place in
+% ch3-revised-2026-12-09.tex, after Analysis of Design Constraints.
+% The OWASP tally and test results moved to Chapter 4 (DOCUMENTATION-UPDATES
+% C168); the open and partial items are L70 and L71 in CH4-LIMITATIONS.md.
+% ---------------------------------------------------------------------
+\section{Discussion of Engineering Standards}
+\label{sec:gov-standards}
+
+Section~1.5 names two engineering standards for this project. ISO/IEC~27001:2022
+applies to policy enforcement, access control, audit logging, and risk
+management. The OWASP Secure Coding Practices apply to the secure implementation
+of the management interface. The two subsections below describe how each
+standard shaped the design.
+
+\subsection{ISO/IEC 27001:2022}
+
+ISO/IEC~27001 is the international standard for an information security
+management system, the policies and controls an organization uses to protect
+its information. Organizations are certified against the standard, and software
+is not. The governance layer supplies the technical controls and the records that
+an organization operating autonomous agents needs for the standard's Annex~A.
+Annex~A lists 93 controls, and the companion standard ISO/IEC~27002:2022 gives
+the implementation guidance for each. Table~\ref{tab:gov-iso-controls} maps the
+controls the design addresses to the elements that address them.
+
+Control~5.15 requires access rules derived from business and security
+requirements, and ISO/IEC~27002 recommends starting from the premise that
+everything is forbidden unless it is expressly permitted. The policy gate applies
+this premise to agents. Every governed tool call is evaluated before execution,
+and an action that no rule covers is refused or held for a person
+(Section~\ref{sec:gov-gate}). The account tiers apply the same premise to people.
+Each account reaches only the agents and operations that its role and
+assignments allow (Section~\ref{sec:gov-rbac}). Controls~8.15 and~5.28 require
+activity logs that can serve as evidence and are protected against tampering.
+The audit ledger records agent decisions and administrative changes in one keyed
+hash chain (Section~\ref{sec:gov-ledger}). Clause~6 requires that controls follow
+from an assessment of risk. Chapter~2's threat model identifies the risks, and
+Section~\ref{sec:gov-approaches} records how each design alternative was weighed
+against them.
+
+The consequential decision is the boundary between the controls the layer
+provides and the controls the deploying organization provides. The layer covers
+the controls that software can enforce or record. Controls for people and
+premises, and for suppliers such as the model provider, belong to the
+organization's own management system. Drawing the boundary this way limits
+Table~\ref{tab:gov-iso-controls} to controls that the implementation can
+demonstrate.
+
+\begin{table}[htbp]
+\centering
+\caption{ISO/IEC 27001:2022 Annex A controls addressed by the design.}
+\label{tab:gov-iso-controls}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.40\textwidth}
+>{\raggedright\arraybackslash}p{0.54\textwidth}@{}}
+\toprule
+\textbf{Annex A control} & \textbf{Design element} \\
+\midrule
+5.15 Access control and 8.3 Information access restriction & Default-deny policy gate on files, commands, and network destinations \\
+5.16 Identity management and 5.18 Access rights & Named accounts, agent assignment, and agent ownership \\
+5.3 Segregation of duties and 8.2 Privileged access rights & Four account tiers, with Root managing accounts and Administrators managing agents \\
+5.17 Authentication information and 8.5 Secure authentication & Two authentication gates, a password policy, and an optional second factor \\
+8.15 Logging, 5.28 Collection of evidence, and 5.33 Protection of records & Keyed hash-chained ledger, signed periods, and a standalone verifier \\
+8.11 Data masking & Redaction before an entry is written, and ledger views that depend on the role \\
+8.9 Configuration management & Sealed policy file and mandatory core rules \\
+8.16 Monitoring activities & Integrity alerts, active sessions, and the deployment report \\
+5.24 to 5.26 Incident management & Kill switch and agent lockdown \\
+8.28 Secure coding & OWASP Secure Coding Practices \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{OWASP Secure Coding Practices}
+
+The OWASP Secure Coding Practices are a checklist of 218 practices for writing
+secure software, published by the Open Worldwide Application Security Project
+and grouped in fourteen areas such as input validation and session management.
+The project applied version~2.1, the last English release. The checklist covers
+the management interface, which is the Governance page, its HTTP control plane,
+and the Chat gate that ties OpenClaw's Chat page to the governance account
+(Section~\ref{sec:gov-dashboard}). Each practice was assessed against that
+interface, and Table~\ref{tab:gov-owasp-areas} summarizes the design response by
+area.
+
+Under the checklist, every input that reaches the server from outside is
+untrusted. The design applies that principle to the agent as well as to the
+browser. A tool call from an agent is untrusted input, so its paths are resolved
+to the location they reach before matching, and the policy works as an allow list
+(Section~\ref{sec:gov-gate}). Requests to the control plane are validated on the
+server, and a request that changes state is refused when it comes from another
+site or does not declare a JSON body. The authentication and session practices
+produced the controls described in Section~\ref{sec:two-gt-auth}, among them the
+password policy, the optional second factor, the inactivity limit, and the
+password re-entry before critical changes. Sign-ins and refused requests are
+recorded in the same ledger as other administrative events. The practices for
+databases and memory management do not apply, because the layer uses no database
+and runs in a managed runtime.
+
+The consequential decision concerns two practices that current guidance from
+NIST SP~800-63B and the OWASP Application Security Verification Standard
+contradicts. The checklist calls for periodic password changes and for password
+fields that browsers do not fill in. The current guidance states that forced
+periodic changes lead people toward predictable passwords, and that password
+managers make long, unique passwords practical. The design follows the current
+guidance. A password changes on evidence of compromise, such as a reset by Root,
+and the password fields allow password managers.
+
+\begin{table}[htbp]
+\centering
+\caption{OWASP Secure Coding Practices areas and the design response.}
+\label{tab:gov-owasp-areas}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}
+>{\raggedright\arraybackslash}p{0.64\textwidth}@{}}
+\toprule
+\textbf{Area} & \textbf{Design response} \\
+\midrule
+Input validation & Paths resolved before matching, an allow-list policy, server-side validation, and declared JSON bodies \\
+Output encoding & Escaping templates and sanitized Markdown for agent replies \\
+Authentication and passwords & Two gates, a password policy with history, temporary passwords after a reset, an optional second factor, and a lockout that survives a restart \\
+Session management & One session per account, inactivity and absolute limits, and password re-entry for critical changes \\
+Access control & Server-side checks on every request, refusal of changes sent from other sites, and disabling of accounts \\
+Cryptographic practices & \texttt{scrypt}, HMAC-SHA256, Ed25519, and the platform's random generator \\
+Error handling and logging & Error messages that state the reason with no internal detail, and a bounded, tamper-evident record of sign-ins and refusals \\
+Data protection & Ledger views that depend on the role, responses that browsers do not cache, and secrets kept out of what the browser receives \\
+Communication security & Loopback binding with SSH tunneling, and secure cookies over TLS \\
+System configuration & Security headers, and source maps that are not served \\
+File management & Upload types checked from the content against an allow list, and files stored by digest and never served \\
+General coding practices & Node.js built-in cryptography and process functions, and locks around every stored file \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+

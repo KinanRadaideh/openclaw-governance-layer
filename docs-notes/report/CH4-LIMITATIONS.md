@@ -585,3 +585,67 @@ Why it is not closed: (a) is what "no key recorded at install time" costs, chose
 (2026-11-12) over recording the first key off the server, which remains possible by keeping the
 verifier's anchor file from the first day; (b) needs hardware the VPS lacks or a second server.
 Kind: **T**, **S**; (b) **F**, future work for Chapter 5.
+
+## 14. OpenClaw's Chat page under the governance account (added 2026-12-08)
+
+Found while writing the revised §3.5 (`ch3-revised-2026-12-08.tex`, subsection "OpenClaw's
+Chat Page"). None of these is in Chapter 3; the chapter describes the design only. Sources:
+`mg/WORK-LOG-2026-12-01.md` §6–7, `mg/WORK-LOG-2026-12-03.md` §8 and §10–11.
+
+**L63 (added 2026-12-08; not in Chapter 3).** The browser also holds the Gateway token, which
+opens the rest of the Control UI (configuration, terminal, scheduled jobs), and a hand-written
+client can name itself `cli` and bypass the Chat gate, which judges browser clients only.
+Plainly: the Chat gate governs talking to agents from the browser; it is not a lock on the whole
+Control UI. The tool gate is the enforcement that does not depend on the door.
+Kind: **S** (scope of the Chat gate), **T**.
+
+**L64 (added 2026-12-08; not in Chapter 3).** Tool output shown on the Chat page is not masked;
+only the reply text and history are. (The Governance page shows no tool output.)
+Kind: **F**.
+
+**L65 (added 2026-12-08; not in Chapter 3).** The two prompt counts are not symmetric. The Chat
+page counts an account's running Chat conversations toward its two, and Chat runs plus the
+Governance page's prompts toward the installation's six; the Governance page counts only its own
+prompts toward both. An account can therefore run two on each page.
+Kind: **F**, **D**.
+
+**L66 (added 2026-12-08; not in Chapter 3).** Sessions an agent spawns (subagents, keyed
+`agent:<id>:subagent:…`) lie outside the account's conversation keys, so the Chat page neither
+lists nor streams them. Messages already in an agent's shared `main` conversation before
+2026-12-01 no longer show on the Chat page (they are in the ledger). A new chat is still
+parented to the agent's `main` conversation, so follow-up notices from it would go where no
+governance account can open them (not proven to matter).
+Kind: **S**, **D**.
+
+**L67 (added 2026-12-08; not in Chapter 3).** Live updates to a signed-out Chat connection stop
+at its next request, not at the moment of sign-out.
+Kind: **D**.
+
+**L68 (added 2026-12-08; not in Chapter 3).** A Chat-page message queued behind a running answer
+runs under its own run id and is bounded only by the host's maintenance sweep, not by the
+governed five-minute timer (finding G remainder, `mg/WORK-LOG-2026-12-03.md` §11).
+Kind: **F**.
+
+**L69 (added 2026-12-08; not in Chapter 3).** Files sent with a prompt are copied into the host's
+inbound media folder under the host's retention, outside the governed attachment store, and a read
+of that path by the agent can raise an approval card. The ledger still records only metadata.
+Kind: **S** (the cost of letting agents read attachments, decided 2026-12-01).
+
+## 15. OWASP Secure Coding Practices (added 2026-12-10)
+
+Moved out of the Chapter 3 standards section (`ch3-revised-2026-12-09.tex`, 3.4.2) under the
+limitations rule. Evidence and item-by-item status: `OWASP-SCP-GAP-ANALYSIS.md` sections A and E.
+
+**L70 (added 2026-12-10; not in Chapter 3).** Two of the 218 practices are open: SC-1 and SC-2,
+running the latest approved versions of third-party packages and applying all patches.
+`pnpm audit --prod` reports advisories in dependencies, most in bundled plugins; the ones on the core
+path are listed in the gap analysis (SC-1). Updating them needs new package versions downloaded and
+the lockfile changed, which waits for Kinan's decision. Kind: **F**.
+
+**L71 (added 2026-12-10; not in Chapter 3).** Eleven practices are met in part: IV-4 and AC-2
+(validation and scope checks written per route, not in one routine), IV-10 (Latin-1 header bytes
+accepted, as HTTP allows), AC-23 (agents run under the Gateway's operating-system account), CP-6
+(the installation key never rotates), DP-2 (attachments also copied to the host's media folder),
+DP-3 (conversations and policy stored in plain text on the host), DP-5 (the Gateway token in the
+browser's `sessionStorage`), DP-11 (the ledger kept as evidence), GC-3 (no check of the running
+code), GC-11 (third-party review pending L70). Kind: **S**, **D**.

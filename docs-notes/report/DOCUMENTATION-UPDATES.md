@@ -685,6 +685,103 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
   figures (T47 3.2.2h: 1,477 ms = lock 28 + signal 14 + run returned 1,389 + closing 46).
 
 
+### 3.15 OWASP Secure Coding Practices work (new 3.4 Discussion of Engineering Standards; 3.3, 3.5.3.3, 3.5.4.2, 3.5.4.1, 3.5.11, 3.5.12)
+
+- **C164.** **NEW SECTION (written 2026-12-09).** `docs-notes/report/ch3-engineering-standards.tex`
+  is the PSUT template's required "Discussion of Engineering Standards": paste it after 3.3
+  Analysis of Design Constraints, so Different Design Approaches becomes 3.5 and Developed Design
+  3.6. Then update the figure table in the comment block of `main.tex` (section numbers 3.5.x
+  become 3.6.x). Groundwork and evidence: `STANDARDS-ANALYSIS.md`, `OWASP-SCP-GAP-ANALYSIS.md`.
+- **C165.** **NOW (built 2026-12-09, uncommitted).** Sentences the OWASP work made untrue, to
+  correct in place (what was true, then what is true):
+  - 3.3 Analysis of Design Constraints: "Its in-memory login-throttle structure is limited to
+    1,000 entries" → the table is still bounded at 1,000 and is now also written to
+    `login-throttle.json` in the governance directory.
+  - 3.5.4.2 Two-Gate Authentication: "The throttle is held in the Gateway process, holds at most
+    1,000 usernames, and resets on restart" → a lockout persists across a restart. Add: failures
+    from one source are slowed past ten in fifteen minutes and spraying across five accounts is
+    recorded; the password policy (length 8 to 1,024, no common or account-name passwords, no
+    straight runs, last five not reused); a password Root sets is temporary (24 hours, and the
+    session can only change it) and the holder is told at the next sign-in, with the previous
+    sign-in and failures since; optional two-factor sign-in with an authenticator app.
+  - Same subsection: "Login issues a random 256-bit token valid for twelve hours" → add the
+    30-minute inactivity limit (the person's clicks and keys count, background reads do not), one
+    session per account (a sign-in ends the others, and a cookie presented at sign-in is ended),
+    and re-entry of the password within 10 minutes for critical changes.
+  - Same subsection: "The cookie omits `Secure` so the deployment works over HTTP loopback and
+    SSH forwarding" → `Secure` is set when the request arrived over TLS, directly or from a
+    trusted proxy, and left off over plain HTTP.
+  - 3.5.4.1 Role Hierarchy: add that Root can disable and enable an account (sessions end; the
+    record and its history stay), and turn off another account's second factor.
+  - 3.5.3.3 Administrative Logging table: add refused requests (403, 400, 413, 415, and Chat-page
+    refusals), refused sessions, spraying, the holder's own password change, disable and enable,
+    and two-factor changes.
+  - 3.5.11 Management Interface: the Chat page shows the governance account with a Sign out
+    control; the attachment types accepted (text, images, PDF, ZIP-based documents).
+  - 3.5.12 System Security table, "Account deletion and cookies" row: add disabling, and the
+    cross-site and content-type checks on state-changing requests.
+- **C168.** **CHAPTER 4 (2026-12-10).** The standards section was rewritten to
+  `docs-notes/WRITING-GUIDE.md` (section formula, limitations rule, numbers rule), so these left
+  Chapter 3 and belong in Chapter 4: the OWASP tally (of 218: Met 156, Deployment 13, Upstream 4,
+  N/A 23, adapted to current guidance 9, Partly 11, open 2) and the live QA of 2026-12-09
+  (162 / 162 checks on a real Gateway, the lockout surviving a restart, the browser checks;
+  `OWASP-SCP-GAP-ANALYSIS.md` section E). The two open and eleven partial items are L70 and L71 in
+  `CH4-LIMITATIONS.md`.
+- **C167.** **DONE IN A FILE (2026-12-10).** C164, C165 and C166 are applied, with figure fixes, in
+  `docs-notes/report/ch3-revised-2026-12-09.tex` (PDF beside it); the standards section is a
+  shortened version of `ch3-engineering-standards.tex`. Paste it into Overleaf to apply them.
+  Detail: `mg/WORK-LOG-2026-12-09.md` section 8.
+- **C166.** **NOW (QA of 2026-12-09, against the chapter text of that day).** Corrections C165
+  misses or places wrongly, found by reading the whole chapter against the built system:
+  - C165's attachment types belong in 3.5.3.4 Data Sanitization (the attachment paragraph:
+    "with an 8 MB upload limit and a 64 MB quota per account … content-sniffed type"), not 3.5.11.
+    Add: only text, PNG, JPEG, GIF, WebP, PDF and ZIP-based documents are accepted; executables and
+    unrecognised binary are refused before anything is stored. Figure "Write-time sanitization",
+    box "Streaming inspection": add "type allow-list".
+  - C165's temporary password needs its exception: Root resetting **its own** password is not
+    temporary.
+  - 3.5.4.2 Two-Gate Authentication, first paragraph: "Every governance request, including login
+    and bootstrap, first passes the Gateway check" is no longer the first step. A state-changing
+    request is first refused if it comes from another site (`Origin`, `Sec-Fetch-Site`) or its
+    body is not declared JSON; the Gateway check follows.
+  - Same subsection: "A password change revokes sessions under the account lock before the new
+    hash is stored" is true of Root's reset only. The holder's own change (new) stores the new
+    hash, keeps the session that made it, and ends the others.
+  - Same subsection, last paragraph: a `governance_login_required` answer now also tells the
+    person why the session ended (inactivity, the twelve-hour limit, or a sign-in elsewhere).
+  - 3.4.6 Operator Identity: "This second gate adds an account store, password hashing,
+    throttling, expiry, and revocation" → add a password policy, re-authentication, an optional
+    second factor, and disabling.
+  - 3.5.5.2 OpenClaw's Chat Page: "a sign-out, password reset, role change, or account deletion
+    applies at once" → add disabling, the inactivity limit and a sign-in elsewhere; a session
+    holding a temporary password is refused; a request for another account's agent or
+    conversation is recorded in the ledger; the page header names the account and offers Sign out;
+    sending a message counts as activity, reading does not.
+  - 3.5.3.3 Administrative Logging, installation-ledger paragraph ("tool calls and prompts from
+    unregistered agents, … and every failed sign-in and lockout"): add suspected password
+    spraying, refused sessions that name no account, and refused requests from no signed-in
+    account. Refusals by a signed-in account go to its organisation's ledger.
+  - Table "Summary of governance capabilities by role": two rows. "Change own password; turn on
+    own two-factor sign-in": Yes for all four tiers. "Disable or enable an account; turn off
+    another account's two-factor sign-in": Root only.
+  - Table "Dashboard sections", Accounts row: add changing one's own password and two-factor
+    sign-in for every account, the sign-in notice, and for Root the last sign-in, unused and
+    temporary-password flags and Disable / Enable. Plus one sentence: a session holding a
+    temporary password sees only the password change and Sign out.
+  - Figure "Governance state storage", installation-wide list: add `login-throttle.json`.
+  - 3.5.12 Table "Security boundaries", row "Secrets in logs and host storage", Limit column:
+    "Host control exposes conversations, model credentials, configuration, and the installation
+    key" → add authenticator secrets (stored in `users.json`, mode 0600, never sent to a browser
+    after enrolment).
+  - New section (`ch3-engineering-standards.tex`), Authentication and sessions: "Failures spread
+    across many accounts from one source are slowed and reported" → past ten failures from one
+    source in fifteen minutes, its sign-ins are slowed; failures against five or more accounts are
+    reported. Optional, same section: the dependency updates (OWASP SC-1, SC-2) are not done; if
+    the section is to be complete about the checklist it should say so, or Chapter 4 should.
+  - Optional consistency: 3.5.5.1 Governance Page Prompts says "the account-attributed ledger
+    entry"; since `ba78603641f` the entry also names the account's tier, as the Chat page text
+    already says of Chat messages.
+
 ## 7. Chapters 4 and 5
 
 - **C118.** **Chapter 4 evidence for T70:** `src/governance/rule-description.test.ts` (13; 14 on 2026-10-13),
