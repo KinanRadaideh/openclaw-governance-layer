@@ -31,7 +31,7 @@
 // A page that *shows* one is a cosmetic bug, not a privilege escalation, and
 // that distinction is exactly why authorization does not live in this file.
 import { isValidAgentId, normalizeAgentId } from "@openclaw/normalization-core/agent-id";
-import { GovernanceApiError, type GovernanceIdentity } from "./api.ts";
+import { type GovernanceApi, GovernanceApiError, type GovernanceIdentity } from "./api.ts";
 
 /**
  * True when a failure means the session is gone rather than the request being
@@ -261,4 +261,37 @@ export function panelCapabilities(identity: GovernanceIdentity | null): {
     canAdminister: canAdminister(identity),
     canManageAnyAgent: canManageAnyAgent(identity),
   };
+}
+
+/**
+ * Whether the installation has no account yet, so the first Root must be created. Moved from
+ * `governance-page.ts` on 2026-12-09 (line limit).
+ */
+export async function probeBootstrapNeeded(api: () => GovernanceApi): Promise<boolean> {
+  // A getter, built inside the `try` below: a page with no application context yet throws when
+  // the client is built, and that must read as "not evidence that setup is needed", as it did
+  // when this was a method of the page (found by the full suite on 2026-12-09).
+  // The server answers "this installation already has an organisation" (409)
+  // **before** it validates the body (400), so deliberately empty credentials
+  // distinguish the two states without ever creating anything. Anything else,
+  // a network failure, a gateway auth problem, is not evidence that setup is
+  // needed, so fall back to the ordinary sign-in form rather than inviting the
+  // operator to create an account the server would refuse.
+  //
+  // **That sentence described the server for one day and then described
+  // nothing for a week (finding 205).** M3 deleted the 409, and the
+  // one-organisation cap put the refusal back inside `createUser`, after body
+  // validation, reported as 400 like any malformed request. So both states
+  // answered 400, this returned `true` unconditionally, and **every
+  // unauthenticated visitor to an established installation was shown the
+  // create-the-first-account form** instead of the sign-in form. Fixed on the
+  // server, by making the contract this comment describes true again, rather
+  // than here. A probe that infers the answer from a status the route does
+  // not promise is a second copy of a rule, which is how it broke.
+  try {
+    await api().bootstrapRoot("", "");
+    return false;
+  } catch (err) {
+    return err instanceof GovernanceApiError && err.status === 400;
+  }
 }

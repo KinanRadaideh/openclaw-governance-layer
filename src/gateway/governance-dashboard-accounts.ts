@@ -37,6 +37,7 @@ import {
   ManagedAccountsRemainError,
   MissingManagerError,
   normalizeAgentIds,
+  PasswordRejectedError,
   PasswordTooShortError,
   SessionMirrorError,
   setUserPassword,
@@ -354,7 +355,7 @@ export async function handleGovernanceAccountRoutes(
       }
       // The store enforces the length policy by throwing; anything else is a fault, not the
       // request's (the QA of 2026-10-10: a storage failure was answered 400).
-      if (err instanceof PasswordTooShortError) {
+      if (err instanceof PasswordTooShortError || err instanceof PasswordRejectedError) {
         sendInvalidRequest(res, err.message);
         return true;
       }

@@ -46,11 +46,13 @@ describe("the dashboard's authentication action list matches the server's", () =
     expect(staleInUi).toEqual([]);
   });
 
-  it("still covers the four events plus the suppression notice", () => {
+  it("still covers the four events, the suppression notice, refused sessions and spraying", () => {
     // A guard that compares two empty sets passes and means nothing. The
     // failure mode round thirteen found in the coverage guard, which had always
     // passed and could not fail. Asserting the size is what stops this test
-    // becoming that one.
-    expect(serverAuthActions().size).toBe(5);
+    // becoming that one. Six since 2026-12-09: `governance.auth.session-rejected`
+    // (OWASP SCP EL-19), added to the dashboard's list in the same change; seven with
+    // `governance.auth.spray-suspected` (AM-31), likewise.
+    expect(serverAuthActions().size).toBe(7);
   });
 });

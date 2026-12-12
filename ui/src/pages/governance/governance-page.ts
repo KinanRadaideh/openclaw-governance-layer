@@ -11,6 +11,7 @@ import { i18n, t } from "../../i18n/index.ts";
 import { enGovernance } from "../../i18n/locales/en-governance.ts";
 import { startInputOverflowTitles } from "../../lib/input-overflow-title.ts";
 import { OpenClawLightDomElement } from "../../lit/openclaw-element.ts";
+import { keepSignInNotice, loginDraftError, renderAccountSecurity } from "./account-security.ts";
 import {
   agentLabel,
   isKnownAgentId,
@@ -40,13 +41,19 @@ import {
 } from "./api.ts";
 import { ApprovalController } from "./approval-controller.ts";
 import { ConversationController, type ConversationSlice } from "./conversation-controller.ts";
-import { canAdminister, canManageAnyAgent, isSessionLost, panelCapabilities } from "./identity.ts";
+import {
+  canAdminister,
+  canManageAnyAgent,
+  isSessionLost,
+  panelCapabilities,
+  probeBootstrapNeeded,
+} from "./identity.ts";
 import { IntegrityController } from "./integrity-controller.ts";
 import { keptKillNotice, revealKillNotice, type KillNotice } from "./kill-notice.ts";
 import type { LedgerFilter } from "./ledger-filter.ts";
 import { afterPageUpdate } from "./page-focus.ts";
 import { PageRefreshController } from "./page-refresh.ts";
-import { accountsInReach, MIN_PASSWORD_LENGTH } from "./panels/account-panels.ts";
+import { accountsInReach } from "./panels/account-panels.ts";
 import {
   AccountsController,
   renderRuleRequestsSection,
@@ -96,8 +103,9 @@ import { RuleRequestDraftsController } from "./panels/rule-request-drafts.ts";
 import { renderSectionNav, SectionNavController } from "./panels/section-nav.ts";
 import { renderGovernanceGate, renderIdentityRow } from "./panels/session-panels.ts";
 import { errorAfterRefresh, revealRuleNotices } from "./refusal-focus.ts";
-import "../../styles/governance.css";
 import { EMPTY_RULE_FILTER, type RuleFilter } from "./rule-filter.ts";
+import "../../styles/governance.css";
+import { startSessionActivity } from "./session-activity.ts";
 
 // ---------------------------------------------------------------------------
 // **This page brings its own English text with it** (T64, 2026-09-09).
@@ -139,6 +147,7 @@ class GovernancePage extends OpenClawLightDomElement {
   /** The jump-nav's own state and its scroll spy, kept off this class (T16). */
   private readonly sectionNav = new SectionNavController(this);
   private stopOverflowTitles?: () => void;
+  private stopActivity?: () => void;
   @state() private needsBootstrap = false;
   @state() private loading = true;
   @state() private error: string | null = null;
@@ -362,6 +371,10 @@ class GovernancePage extends OpenClawLightDomElement {
     // not fit. Scoped to the page rather than the document because this is
     // where the long placeholders are; the module works on any root.
     this.stopOverflowTitles = startInputOverflowTitles(this);
+    // The person's clicks and keys keep the session alive; the page's own polling does not (SM-7).
+    this.stopActivity = startSessionActivity(() =>
+      this.identity ? this.api().sessionActivity() : Promise.resolve(),
+    );
   }
 
   private async refreshIdentity(): Promise<void> {
@@ -376,38 +389,12 @@ class GovernancePage extends OpenClawLightDomElement {
       this.identity = null;
       // A 409 from bootstrap-root means an account exists; a 401 from whoami
       // just means "not logged in", which is the normal first render.
-      this.needsBootstrap = await this.probeBootstrapNeeded();
+      this.needsBootstrap = await probeBootstrapNeeded(() => this.api());
       if (err instanceof GovernanceApiError && err.status !== 401) {
         this.error = err.message;
       }
     } finally {
       this.loading = false;
-    }
-  }
-
-  private async probeBootstrapNeeded(): Promise<boolean> {
-    // The server answers "this installation already has an organisation" (409)
-    // **before** it validates the body (400), so deliberately empty credentials
-    // distinguish the two states without ever creating anything. Anything else,
-    // a network failure, a gateway auth problem, is not evidence that setup is
-    // needed, so fall back to the ordinary sign-in form rather than inviting the
-    // operator to create an account the server would refuse.
-    //
-    // **That sentence described the server for one day and then described
-    // nothing for a week (finding 205).** M3 deleted the 409, and the
-    // one-organisation cap put the refusal back inside `createUser`, after body
-    // validation, reported as 400 like any malformed request. So both states
-    // answered 400, this returned `true` unconditionally, and **every
-    // unauthenticated visitor to an established installation was shown the
-    // create-the-first-account form** instead of the sign-in form. Fixed on the
-    // server, by making the contract this comment describes true again, rather
-    // than here. A probe that infers the answer from a status the route does
-    // not promise is a second copy of a rule, which is how it broke.
-    try {
-      await this.api().bootstrapRoot("", "");
-      return false;
-    } catch (err) {
-      return err instanceof GovernanceApiError && err.status === 400;
     }
   }
 
@@ -576,6 +563,10 @@ class GovernancePage extends OpenClawLightDomElement {
   }
 
   private async refreshData(): Promise<void> {
+    // A temporary password opens nothing but the password change (AM-24): no reads to fail.
+    if (this.identity?.mustChangePassword) {
+      return;
+    }
     // The stop and rule notices this refresh may retire (finding 437): one set after
     // it began is newer than the policy it is about to read.
     const killNoticeAtStart = this.killNotice;
@@ -715,7 +706,7 @@ class GovernancePage extends OpenClawLightDomElement {
     // every panel here follows: a failed read costs that panel, not the
     // session. A 401 has already been handled above, as an expiry.
     if (whoami.status === "fulfilled") {
-      this.identity = whoami.value;
+      this.identity = keepSignInNotice(this.identity, whoami.value);
     }
     if (policy.status === "fulfilled") {
       this.policy = policy.value;
@@ -917,6 +908,8 @@ class GovernancePage extends OpenClawLightDomElement {
   override disconnectedCallback(): void {
     this.stopOverflowTitles?.();
     this.stopOverflowTitles = undefined;
+    this.stopActivity?.();
+    this.stopActivity = undefined;
     super.disconnectedCallback();
   }
 
@@ -977,17 +970,12 @@ class GovernancePage extends OpenClawLightDomElement {
     // on the server. Checked here as well as in the disabled state of the
     // button, so the Enter key cannot take a different path. The same reason
     // the button and Enter already share this function.
-    if (bootstrapping && this.loginPassword !== this.loginConfirm) {
-      this.error = t("governance.login.passwordMismatch");
-      return;
-    }
-    if (bootstrapping && this.loginPassword.length < MIN_PASSWORD_LENGTH) {
-      // Stated before the request rather than after it. The server enforces the
-      // same bound and is still the authority; this only means an operator is
-      // told the rule by the form that has to satisfy it.
-      this.error = t("governance.login.passwordTooShort", {
-        min: String(MIN_PASSWORD_LENGTH),
-      });
+    // The length rule is stated before the request rather than after it. The server enforces
+    // the same bound and is still the authority; this only means an operator is told the rule
+    // by the form that has to satisfy it.
+    const draftError = loginDraftError(bootstrapping, this.loginPassword, this.loginConfirm);
+    if (draftError) {
+      this.error = draftError;
       return;
     }
     // Gone once somebody signs in again, whatever the answer (QA of 2026-10-07): it
@@ -1065,6 +1053,17 @@ class GovernancePage extends OpenClawLightDomElement {
     `;
   }
 
+  private renderAccountSecurity(forced: boolean): unknown {
+    const notice = this.identity?.signInNotice;
+    return renderAccountSecurity(
+      forced,
+      () => this.api(),
+      () => void this.refreshIdentity(),
+      notice,
+      forced ? () => this.endSession() : undefined,
+    );
+  }
+
   private renderBody(): unknown {
     const gate = renderGovernanceGate({
       loading: this.loading,
@@ -1083,6 +1082,9 @@ class GovernancePage extends OpenClawLightDomElement {
     });
     if (gate !== null) {
       return gate;
+    }
+    if (this.identity?.mustChangePassword) {
+      return renderSettingsPage(this.renderAccountSecurity(true));
     }
     const agentProps = this.agentPanelProps();
     const policyProps = this.policyPanelProps();
@@ -1117,6 +1119,7 @@ class GovernancePage extends OpenClawLightDomElement {
                 this.endSession();
               },
             })}
+            ${this.renderAccountSecurity(false)}
             ${renderUsersSection({
               ...this.effects(),
               identity: this.identity,

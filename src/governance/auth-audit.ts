@@ -243,29 +243,36 @@ async function flushSuppressedFailures(): Promise<void> {
 }
 
 /** A named account signed in. */
-export async function auditLoginSuccess(user: {
-  id: string;
-  username: string;
-  role: GovernanceRole;
-  /**
-   * The account's organisation (M5).
-   *
-   * A *successful* sign-in knows exactly whose it is, so the entry belongs in
-   * that organisation's trail rather than the installation's. A Root reviewing
-   * who signed in should see their own people. Optional only because an account
-   * predating groups has none; those fall back to the installation trail, which
-   * is where an account belonging to no organisation honestly belongs.
-   */
-  groupId?: string;
-}): Promise<void> {
+export async function auditLoginSuccess(
+  user: {
+    id: string;
+    username: string;
+    role: GovernanceRole;
+    /**
+     * The account's organisation (M5).
+     *
+     * A *successful* sign-in knows exactly whose it is, so the entry belongs in
+     * that organisation's trail rather than the installation's. A Root reviewing
+     * who signed in should see their own people. Optional only because an account
+     * predating groups has none; those fall back to the installation trail, which
+     * is where an account belonging to no organisation honestly belongs.
+     */
+    groupId?: string;
+  },
+  /** How many of the account's other sessions this sign-in ended (SM-11, 2026-12-09). */
+  opts: { endedOtherSessions?: number } = {},
+): Promise<void> {
   await flushSuppressedFailures();
+  const ended = opts.endedOtherSessions ?? 0;
   await writeAuthEntry({
     // The spelling held in `users.json`, never the spelling that was typed.
     // The ledger is read by people, and showing them the account as it exists
     // is what lets an entry be matched against the account list by eye.
     actor: { name: user.username },
     action: ADMIN_ACTIONS.authLogin,
-    target: `signed in as ${user.role}`,
+    target: `signed in as ${user.role}${
+      ended > 0 ? `; ended ${ended} other session(s) of this account` : ""
+    }`,
     subjectId: user.id,
     ...(user.groupId ? { groupId: user.groupId } : {}),
     outcome: "allow",
@@ -382,6 +389,23 @@ export async function auditLogout(session: {
     subjectId: session.userId,
     outcome: "allow",
     ...(session.groupId ? { groupId: session.groupId } : {}),
+  });
+}
+
+/**
+ * One source tried several accounts in a window (AM-31). Bounded by the source guard, which
+ * reports each source at most once per window.
+ */
+export async function auditSpraySuspected(
+  source: string,
+  distinctAccounts: number,
+  failures: number,
+): Promise<void> {
+  await writeAuthEntry({
+    actor: UNAUTHENTICATED_ACTOR,
+    action: ADMIN_ACTIONS.authSpraySuspected,
+    target: `failed sign-ins from ${source.slice(0, 64)} against ${distinctAccounts} different accounts (${failures} failures in 15 minutes): possible password spraying`,
+    outcome: "deny",
   });
 }
 

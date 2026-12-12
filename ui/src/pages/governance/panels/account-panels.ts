@@ -54,6 +54,7 @@ import {
   type AccountDeletionNotice,
 } from "./account-deletion.ts";
 import { renderAnswersToControl } from "./account-manager-control.ts";
+import { accountStatusParts, renderDisableControl } from "./account-status-view.ts";
 import { renderManagedAccountsSection } from "./managed-accounts-panel.ts";
 // The queue moved to its own module on 2026-10-07 (the decision note took this file past
 // its 700-line limit); re-exported so every importer keeps working.
@@ -428,6 +429,8 @@ export function renderUsersSection(props: AccountsPanelProps): TemplateResult | 
         // Administrator, which answer to the group rather than to a person.
         description: [
           `${t("governance.users.created")} ${new Date(user.createdAt).toLocaleDateString()}`,
+          // Last sign-in, unused, disabled, temporary password (AC-21, AC-22; 2026-12-09).
+          ...accountStatusParts(user),
           managerOf(user, props)
             ? t("governance.users.answersTo", { username: managerOf(user, props)?.username ?? "" })
             : "",
@@ -638,6 +641,7 @@ export function renderUsersSection(props: AccountsPanelProps): TemplateResult | 
             ${props.drafts.passwordSetFor === user.id
               ? renderSettingsStatus({ kind: "ok", label: t("governance.users.passwordSet") })
               : nothing}
+            ${renderDisableControl(user, props)}
             <button
               class="btn danger"
               ?disabled=${props.busy || user.username === props.identity?.username}

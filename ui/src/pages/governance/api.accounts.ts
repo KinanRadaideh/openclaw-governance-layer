@@ -38,6 +38,14 @@ export type GovernanceUserRecord = {
    * a new one chosen.
    */
   managedBy?: string;
+  /** The last successful sign-in; absent if the account never signed in (AC-21, 2026-12-09). */
+  lastSignInAt?: string;
+  /** Set while Root has disabled the account (AC-22). */
+  disabledAt?: string;
+  /** Root set a temporary password the account has not replaced yet (AM-24). */
+  mustChangePassword?: boolean;
+  /** When the account turned two-factor sign-in on (AM-34). */
+  totpEnabledAt?: string;
 };
 
 /**

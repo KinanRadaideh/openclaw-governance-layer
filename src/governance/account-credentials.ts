@@ -19,10 +19,32 @@ import {
   toRecord,
   type GovernanceUserRecord,
 } from "./account-file.js";
+import { recordFailedSignIn } from "./account-status.js";
 import { ADMIN_ACTIONS, recordAdminAction, type AuditActorInput } from "./admin-audit.js";
 import { withFileLock } from "./file-lock.js";
 import { forgetLoginThrottle } from "./login-throttle.js";
+import {
+  assertNewPasswordAllowed,
+  rotatePasswordHash,
+  temporaryPasswordExpired,
+} from "./password-lifecycle.js";
 import { hashPassword, needsRehash, verifyPassword } from "./password.js";
+
+/** The account is disabled by Root (AC-22). */
+export class AccountDisabledError extends Error {
+  constructor() {
+    super("This account is disabled. Ask Root to enable it.");
+    this.name = "AccountDisabledError";
+  }
+}
+
+/** A temporary password Root set was used after its 24 hours (AM-23). */
+export class TemporaryPasswordExpiredError extends Error {
+  constructor() {
+    super("This temporary password has expired. Ask Root to set a new one.");
+    this.name = "TemporaryPasswordExpiredError";
+  }
+}
 import { INSTALLATION_LEDGER_GROUP, usersFilePath } from "./paths.js";
 import {
   applySessionAuthorityToToken,
@@ -63,7 +85,14 @@ export async function authenticate(
   }
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
+    // Told to the holder at their next successful sign-in (AM-30). Best-effort, and bounded by
+    // the sign-in throttle, which allows five failures per account per fifteen minutes.
+    await recordFailedSignIn(user.id);
     return undefined;
+  }
+  // Disabled by Root (AC-22). After the password check, like the other refusals here.
+  if (user.disabledAt) {
+    throw new AccountDisabledError();
   }
   // **An account with no group cannot sign in (M3).**
   //
@@ -86,6 +115,11 @@ export async function authenticate(
   // that held accounts before M3 can have one (recorded by the QA of 2026-09-14).
   if (!user.groupId) {
     return undefined;
+  }
+  // A temporary password Root set signs in for 24 hours only (AM-23). Said after the password
+  // check, so it tells nobody anything a wrong password would not.
+  if (temporaryPasswordExpired(user)) {
+    throw new TemporaryPasswordExpiredError();
   }
   // A successful sign-in is the only moment the plaintext exists, so it is the
   // only moment a stored hash can be strengthened without asking anybody to do
@@ -202,6 +236,8 @@ export async function setUserPassword(
     if (!user) {
       return undefined;
     }
+    // The policy and the history apply to Root's choice as to the holder's (AM-16, AM-26).
+    await assertNewPasswordAllowed(user, password);
     // T77, T76's order: every session is signed out inside this commit, before the new hash is
     // written. The route used to revoke them after, and a failure there left the old cookies,
     // perhaps the very ones the reset answers, working for up to twelve hours behind a 500.
@@ -210,7 +246,14 @@ export async function setUserPassword(
     } catch (err) {
       throw new SessionMirrorError(user.username, err);
     }
-    user.passwordHash = hashed;
+    // A password Root sets is temporary: it signs in for 24 hours, and only to choose a new one,
+    // and the holder is told it was reset (AM-23, AM-24, AM-25). Root resetting its own password
+    // is the holder choosing it, so that one is not temporary.
+    const resetBy = typeof actor === "string" ? actor : actor.name;
+    rotatePasswordHash(user, hashed, {
+      temporary: resetBy !== user.username,
+      resetBy,
+    });
     await writeGovernanceJson(usersFilePath(), file);
     return { username: user.username, groupId: user.groupId };
   });

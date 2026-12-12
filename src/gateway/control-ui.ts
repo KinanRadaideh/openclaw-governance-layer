@@ -1200,6 +1200,17 @@ export async function handleControlUiHttpRequest(
     respondControlUiNotFound(res);
     return true;
   }
+  // Source maps carry the original sources, comments included (OWASP Secure Coding Practices
+  // DP-4, DP-6; found served on 2026-12-09). The bundled UI does not serve them unless an operator
+  // debugging the page asks for them with OPENCLAW_CONTROL_UI_SOURCEMAPS=1.
+  if (
+    isBundledRoot &&
+    path.extname(fileRel).toLowerCase() === ".map" &&
+    process.env.OPENCLAW_CONTROL_UI_SOURCEMAPS !== "1"
+  ) {
+    respondControlUiNotFound(res);
+    return true;
+  }
   const rejectHardlinks = !isBundledRoot;
   // Vite fingerprints every file emitted under the bundled assets directory.
   // Configured roots remain revalidated because their naming is not our contract.

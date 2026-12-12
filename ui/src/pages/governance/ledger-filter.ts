@@ -32,6 +32,8 @@ const AUTH_ACTION_NAMES: ReadonlySet<string> = new Set([
   "governance.auth.lockout",
   "governance.auth.logout",
   "governance.auth.failures-suppressed",
+  "governance.auth.session-rejected",
+  "governance.auth.spray-suspected",
 ]);
 
 /** Exposed for the contract test that keeps this list honest. */

@@ -69,7 +69,7 @@ export const enGovernance: TranslationMap = {
       title: "Sign in to Governance",
       hint: "Governance uses its own named accounts and roles, separate from the Gateway credential.",
       sessionExpired:
-        "Your session ended, so the page was cleared rather than left showing out-of-date information. Sign in again to continue.",
+        "Your session ended (after 30 minutes without activity, after 12 hours, or because this account signed in somewhere else), so the page was cleared rather than left showing out-of-date information. Sign in again to continue.",
       bootstrapTitle: "Create the Root account",
       bootstrapHint:
         "No governance account exists yet. The first account created becomes Root, the system owner. " +
@@ -120,6 +120,53 @@ export const enGovernance: TranslationMap = {
       // with no agents found an empty queue that held three (finding 378).
       canDoViewer:
         "Viewer. You can read the audit trail for the agents assigned to you, with resource details masked there, and the rule requests for those agents and for rules binding every agent, unmasked. You cannot change anything or prompt an agent.",
+    },
+    // The Chat page's governance account and its sign-out (OWASP SCP SM-6, 2026-12-09).
+    chatAccount: {
+      signedInAs: "Governance: {username} ({role})",
+      hint: "This page acts as your Governance account. Signing out here signs you out of the Governance page too.",
+    },
+    // The account's own security (OWASP Secure Coding Practices work, 2026-12-09).
+    security: {
+      passwordTitle: "Your password",
+      forcedTitle: "Choose a new password",
+      forcedHint:
+        "Root set a temporary password for this account. Choose your own password to continue; until you do, nothing else on this page or the Chat page is available.",
+      changePassword: "Change your password",
+      passwordRules:
+        "At least 8 characters. Not a commonly used password, not your account name, not one character repeated or a run such as 12345678, and not one of your last five passwords. Your other sessions end when it changes.",
+      currentPassword: "Current password",
+      newPassword: "New password",
+      changePasswordButton: "Change password",
+      passwordChanged: "Password changed.",
+      passwordChangedEnded:
+        "Password changed. {count} other session(s) of this account were signed out.",
+      failed: "The change could not be made.",
+      reauthTitle: "Confirm with your password",
+      reauthHint: "This change needs your password again. It stays confirmed for 10 minutes.",
+      reauthConfirm: "Confirm",
+      reauthCancel: "Cancel",
+      previousSignIn: "Your previous sign-in was {at}.",
+      failedSince:
+        "{count} failed sign-in attempt(s) on this account since then, the last at {at}. If that was not you, change your password.",
+      passwordWasReset: "{by} reset your password at {at}.",
+      dismiss: "Dismiss",
+      // Two-factor sign-in (AM-34).
+      mfaTitle: "Two-factor sign-in",
+      mfaOn: "On: signing in asks for a code from your authenticator app",
+      mfaOff: "Off",
+      mfaHint:
+        "A second check at sign-in: a six-digit code from an authenticator app on your phone. Turning it on or off asks for your password first.",
+      mfaTurnOn: "Turn on",
+      mfaTurnOff: "Turn off",
+      mfaSetupHint:
+        "Add this secret to your authenticator app (type it in, or use the otpauth address below), then enter the code the app shows to finish.",
+      mfaCode: "Six-digit code",
+      mfaConfirm: "Confirm",
+      mfaEnabled: "Two-factor sign-in is on.",
+      mfaPromptTitle: "Authenticator code",
+      mfaPromptHint:
+        "This account has two-factor sign-in on. Enter the six-digit code from your authenticator app.",
     },
     policy: {
       title: "Policy",
@@ -492,6 +539,10 @@ export const enGovernance: TranslationMap = {
     },
     confirm: {
       title: "Are you sure?",
+      disableUser:
+        "Disable this account? It is signed out everywhere now and cannot sign in until enabled again.",
+      mfaReset:
+        "Turn off two-factor sign-in for this account? It will sign in with its password alone until it turns it on again.",
       removeRule: "Remove this permission? The agent will no longer be allowed to do this.",
       // A forbid rule's removal lifts a restriction; "no longer be allowed" said the opposite.
       removeDenyRule:
@@ -520,6 +571,20 @@ export const enGovernance: TranslationMap = {
       changeRoleAction: "Change role",
     },
     users: {
+      // Account status on Root's list (OWASP Secure Coding Practices AC-21, AC-22; 2026-12-09).
+      lastSignIn: "last signed in {at}",
+      neverSignedIn: "never signed in",
+      unused: "unused for over {days} days",
+      disabledSince: "disabled since {at}",
+      temporaryPassword: "temporary password not yet replaced",
+      mfaOn: "two-factor sign-in on",
+      mfaReset: "Turn off two-factor",
+      mfaResetHint:
+        "For an account that lost its authenticator: turns its two-factor sign-in off so it can sign in with its password and set it up again.",
+      disable: "Disable",
+      enable: "Enable",
+      disableHint:
+        "A disabled account cannot sign in and its sessions end at once. Its record, assignments and history stay, and it can be enabled again.",
       managedByLabel: "Administrator answerable for this account",
       managedByHint:
         "Every User and Viewer answers to one Administrator, who manages their agents. Root can create an Administrator to run themselves.",

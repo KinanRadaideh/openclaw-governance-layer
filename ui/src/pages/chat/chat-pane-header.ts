@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import "../governance/chat-account-chip.ts";
 import type {
   SessionDiscussionInfo,
   SessionDiscussionState,
@@ -177,8 +178,9 @@ export abstract class ChatPaneHeader extends ChatPaneContext {
       diffAction: renderSessionDiffToggle(sessionWorkspace),
       backgroundTasksAction: renderBackgroundTasksToggle(backgroundTasks),
       workspaceAction: renderSessionWorkspaceToggle(sessionWorkspace),
-      presence:
-        !catalog &&
+      // The governance account and its sign-out (OWASP SCP SM-6, 2026-12-09), beside presence.
+      presence: html`<openclaw-governance-chat-account></openclaw-governance-chat-account
+        >${!catalog &&
         hasSessionPresenceViewers(
           this.presencePayload,
           this.context.gateway.snapshot.selfUser?.id,
@@ -194,7 +196,7 @@ export abstract class ChatPaneHeader extends ChatPaneContext {
               .maxVisible=${4}
               variant="session"
             ></openclaw-viewer-facepile>`
-          : nothing,
+          : nothing}`,
       faceControl: renderBoardViewSwitch({
         hasBoard: board.hasBoard,
         face: board.face,

@@ -39,6 +39,9 @@ export const GOVERNANCE_RECONNECTED_MESSAGE =
   "The Gateway is reachable again, but it could not be reached when you last pressed a button, so that action may not have taken effect. Check the page, and try again if it did not.";
 
 export class GovernanceApiError extends Error {
+  /** The server's error `type`, when it gave one (2026-12-09: `reauth_required` is acted on). */
+  errorType?: string;
+
   constructor(
     message: string,
     readonly status: number,
@@ -100,9 +103,14 @@ export function refusal(
   errorType: unknown,
   authenticating = false,
 ): GovernanceApiError {
-  return status === 401 && !authenticating && errorType !== GOVERNANCE_LOGIN_REQUIRED_TYPE
-    ? new GovernanceApiError(GOVERNANCE_NOT_CONNECTED_MESSAGE, status, false, true)
-    : new GovernanceApiError(message, status, authenticating);
+  if (status === 401 && !authenticating && errorType !== GOVERNANCE_LOGIN_REQUIRED_TYPE) {
+    return new GovernanceApiError(GOVERNANCE_NOT_CONNECTED_MESSAGE, status, false, true);
+  }
+  const error = new GovernanceApiError(message, status, authenticating);
+  if (typeof errorType === "string") {
+    error.errorType = errorType;
+  }
+  return error;
 }
 
 /** `refusal` for a reply read as raw text, such as the streaming prompt route's. */

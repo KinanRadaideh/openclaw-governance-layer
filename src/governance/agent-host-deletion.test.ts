@@ -97,20 +97,24 @@ describe("the full delete", () => {
       ],
     });
     const sent = await storeAttachment(groupId, {
-      content: new Uint8Array([1, 2, 3, seeded]),
+      // Text, since 2026-12-09 (OWASP SCP FM-3 refuses unrecognised binary); distinct per run.
+      content: new TextEncoder().encode(`sent ${seeded}
+`),
       declaredName: "sent.txt",
       storedBy: "ada",
       agentId: scout,
     });
     await markAttachmentUsed(groupId, sent.sha256);
     const unsent = await storeAttachment(groupId, {
-      content: new Uint8Array([4, 5, 6, seeded]),
+      content: new TextEncoder().encode(`unsent ${seeded}
+`),
       declaredName: "unsent.txt",
       storedBy: "ada",
       agentId: scout,
     });
     const othersUnsent = await storeAttachment(groupId, {
-      content: new Uint8Array([7, 8, 9, seeded]),
+      content: new TextEncoder().encode(`others unsent ${seeded}
+`),
       declaredName: "other.txt",
       storedBy: "ada",
       agentId: other,

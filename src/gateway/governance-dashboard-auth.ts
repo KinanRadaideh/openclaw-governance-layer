@@ -8,21 +8,38 @@
 // replacement for it. Named human accounts and roles do not exist anywhere
 // else in OpenClaw; this file and src/governance/* are what add them.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  AccountDisabledError,
+  TemporaryPasswordExpiredError,
+} from "../governance/account-credentials.js";
+import { hasTotp, verifySignInTotp } from "../governance/account-mfa.js";
+import { recordSuccessfulSignIn } from "../governance/account-status.js";
 import { BOOTSTRAP_ACTOR } from "../governance/admin-audit.js";
 import {
   auditLoginFailure,
   auditLoginLockout,
   auditLoginSuccess,
   auditLogout,
+  auditSpraySuspected,
 } from "../governance/auth-audit.js";
+import { noteSignInFailure, signInDelayMs } from "../governance/login-source-guard.js";
 import {
   checkLoginAllowed,
   loginThrottleKey,
   recordLoginFailure,
   recordLoginSuccess,
 } from "../governance/login-throttle.js";
+import { auditRefusedRequest } from "../governance/request-refusal-audit.js";
 import { isGovernanceRole } from "../governance/roles.js";
-import { issueSession, revokeSession, verifySession } from "../governance/session-tokens.js";
+import { auditRejectedSession } from "../governance/session-audit.js";
+import {
+  endOtherSessionsForUser,
+  issueSession,
+  revokeSession,
+  touchSessionActivity,
+  verifySession,
+  verifySessionDetailed,
+} from "../governance/session-tokens.js";
 import type { GovernanceSession } from "../governance/session-tokens.js";
 import {
   authenticate,
@@ -35,8 +52,14 @@ import {
 import type { AuthRateLimiter } from "./auth-rate-limit.js";
 import type { ResolvedGatewayAuth } from "./auth.js";
 import { authorizeControlUiReadRequest } from "./control-ui.js";
+import {
+  checkSessionDuties,
+  handleGovernanceSecurityRoutes,
+} from "./governance-dashboard-security.js";
 import { GOVERNANCE_LOGIN_REQUIRED_TYPE } from "./governance-login-required.js";
+import { checkGovernanceMutation } from "./governance-request-guard.js";
 import { readJsonBodyOrError, sendInvalidRequest, sendJson } from "./http-common.js";
+import { isTrustedProxyAddress, resolveRequestClientIp } from "./net.js";
 
 export const GOVERNANCE_AUTH_PATH_PREFIX = "/control-ui/governance/";
 const SESSION_COOKIE_NAME = "oc_gov_session";
@@ -72,15 +95,37 @@ function readCookie(req: IncomingMessage, name: string): string | undefined {
   return undefined;
 }
 
-function setSessionCookie(res: ServerResponse, token: string, maxAgeSeconds: number): void {
-  // No `Secure` attribute: the Gateway's HTTP listener is loopback-only by
-  // default (src/gateway/control-ui.ts network binding), and access from
-  // another machine is expected to go through an SSH tunnel per the design
-  // doc's architecture, not app-layer TLS, so requiring HTTPS here would
-  // just break the common case without adding real protection.
+/**
+ * Whether the browser reached the Gateway over TLS (OWASP SCP SM-19, 2026-12-09): the Gateway's
+ * own TLS listener, or a trusted proxy that says it terminated TLS.
+ */
+function arrivedOverTls(req: IncomingMessage, routeOptions: GovernanceAuthRouteOptions): boolean {
+  if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted === true) {
+    return true;
+  }
+  const proto = req.headers["x-forwarded-proto"];
+  return (
+    typeof proto === "string" &&
+    proto.split(",")[0]?.trim().toLowerCase() === "https" &&
+    isTrustedProxyAddress(req.socket?.remoteAddress, routeOptions.trustedProxies)
+  );
+}
+
+function setSessionCookie(
+  res: ServerResponse,
+  token: string,
+  maxAgeSeconds: number,
+  secure: boolean,
+): void {
+  // `Secure` whenever the request arrived over TLS (SM-19). Over plain HTTP it is left off,
+  // because a `Secure` cookie is not sent over HTTP at all: the Gateway's HTTP listener is
+  // loopback-only by default, and access from another machine goes through an SSH tunnel per the
+  // design doc's architecture, so requiring HTTPS there would break the common case.
   res.setHeader(
     "Set-Cookie",
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${
+      secure ? "; Secure" : ""
+    }`,
   );
 }
 
@@ -99,12 +144,23 @@ export function readGovernanceSessionToken(req: IncomingMessage): string | undef
   return readCookie(req, SESSION_COOKIE_NAME);
 }
 
-/** Resolves the caller's governance session from the request cookie, if any and still valid. */
+/**
+ * Resolves the caller's governance session from the request cookie, if any and still valid. A
+ * cookie the server no longer honours is recorded (EL-19, bounded in `session-audit.ts`).
+ */
 export async function resolveGovernanceSession(
   req: IncomingMessage,
 ): Promise<GovernanceSession | undefined> {
   const token = readCookie(req, SESSION_COOKIE_NAME);
-  return token ? verifySession(token) : undefined;
+  if (!token) {
+    return undefined;
+  }
+  const result = await verifySessionDetailed(token);
+  if ("session" in result) {
+    return result.session;
+  }
+  await auditRejectedSession(token, result.rejected);
+  return undefined;
 }
 
 export type GovernanceAuthRouteOptions = {
@@ -135,16 +191,131 @@ export async function handleGovernanceAuthRequest(
   // cache between here and the page may keep it to replay after sign-out or to
   // the next account. Set before authorization so refusals carry it too.
   res.setHeader("Cache-Control", "no-store");
+  const route = pathname.slice(GOVERNANCE_AUTH_PATH_PREFIX.length).split("?")[0] ?? "";
+  const request = `${req.method ?? "GET"} ${route}`;
+  // A change from another site, or a body that does not say it is JSON, is refused before
+  // anything else runs (OWASP SCP SM-17, IV-5; 2026-12-09).
+  const guarded = checkGovernanceMutation(req, route);
+  if (guarded) {
+    sendJson(res, guarded.status, { error: { message: guarded.message, type: guarded.type } });
+    await auditRefusedRequest({
+      kind: guarded.status === 415 ? "validation" : "access",
+      request,
+      status: guarded.status,
+      detail: guarded.message,
+    });
+    return true;
+  }
+  // Every refusal a route answers is recorded once it is sent (EL-15, EL-17).
+  const watched = watchRefusal(res);
+  const state: { session?: GovernanceSession } = {};
+  const handled = await handleGovernanceRequestInner(req, res, pathname, routeOptions, state);
+  const refused = watched();
+  if (refused) {
+    await auditRefusedRequest({
+      kind: refused.status === 403 ? "access" : "validation",
+      request,
+      status: refused.status,
+      detail: refused.message,
+      ...(state.session
+        ? {
+            actor: {
+              name: state.session.username,
+              role: state.session.role,
+              userId: state.session.userId,
+              ...(state.session.groupId ? { groupId: state.session.groupId } : {}),
+            },
+          }
+        : {}),
+    });
+  }
+  return handled;
+}
+
+/**
+ * The refusal a response carried, once sent: its status and message, for the statuses that mean
+ * "not permitted" or "not valid". Procedural answers are left out: asking for the password again
+ * or for a temporary password to be changed is the system working, not a probe.
+ */
+function watchRefusal(res: ServerResponse): () => { status: number; message: string } | undefined {
+  let body: string | undefined;
+  const end = res.end.bind(res) as (...args: unknown[]) => ServerResponse;
+  (res as { end: (...args: unknown[]) => ServerResponse }).end = (...args: unknown[]) => {
+    if (body === undefined && typeof args[0] === "string") {
+      body = args[0];
+    }
+    return end(...args);
+  };
+  return () => {
+    const status = res.statusCode;
+    if (![400, 403, 413, 415].includes(status)) {
+      return undefined;
+    }
+    let message = "";
+    let type = "";
+    try {
+      const parsed = JSON.parse(body ?? "{}") as { error?: { message?: unknown; type?: unknown } };
+      message = typeof parsed.error?.message === "string" ? parsed.error.message : "";
+      type = typeof parsed.error?.type === "string" ? parsed.error.type : "";
+    } catch {
+      // Not JSON: the status says enough.
+    }
+    if (type === "reauth_required" || type === "password_change_required") {
+      return undefined;
+    }
+    return { status, message };
+  };
+}
+
+async function handleGovernanceRequestInner(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  routeOptions: GovernanceAuthRouteOptions,
+  state: { session?: GovernanceSession },
+): Promise<boolean> {
   const authorized = await authorizeControlUiReadRequest(req, res, routeOptions);
   if (!authorized) {
     // authorizeControlUiReadRequest already wrote the 401/403 response.
     return true;
   }
 
+  const route = pathname.slice(GOVERNANCE_AUTH_PATH_PREFIX.length).split("?")[0] ?? "";
+  const session = await resolveGovernanceSession(req);
+  state.session = session;
+  // The person acting (SM-7): a change they make, or the page's ping on a click or key. The
+  // page's own background reads are GETs and do not count, so an unattended tab still idles out.
+  if (session && req.method === "POST" && route !== "logout") {
+    const token = readCookie(req, SESSION_COOKIE_NAME);
+    if (token) {
+      await touchSessionActivity(token, { force: route === "session/activity" });
+    }
+  }
+  if (route === "session/activity" && req.method === "POST") {
+    sendJson(
+      res,
+      session ? 200 : 401,
+      session
+        ? { ok: true }
+        : { error: { message: "Governance login required", type: GOVERNANCE_LOGIN_REQUIRED_TYPE } },
+    );
+    return true;
+  }
+
+  // A temporary password must be changed before anything else, and a critical change needs the
+  // password entered again (OWASP SCP AM-24, AM-33).
+  if (checkSessionDuties(res, route, req.method ?? "GET", session)) {
+    return true;
+  }
+  const sessionToken = session ? readCookie(req, SESSION_COOKIE_NAME) : undefined;
+  if (await handleGovernanceSecurityRoutes(req, res, route, session, sessionToken)) {
+    return true;
+  }
+
   // Data + mutation routes are role-gated against the caller's named
   // governance account; the auth routes below establish that account.
   const { handleGovernanceApiRequest } = await import("./governance-dashboard-api.js");
-  if (await handleGovernanceApiRequest(req, res, pathname, await resolveGovernanceSession(req))) {
+  if (await handleGovernanceApiRequest(req, res, pathname, session)) {
     return true;
   }
 
@@ -185,7 +356,36 @@ export async function handleGovernanceAuthRequest(
       });
       return true;
     }
-    const user = await authenticate(username, password);
+    // Watched by source as well as by account (AM-31, AC-18): a source with many recent failures
+    // is answered slowly, never locked, since on loopback every operator shares one address.
+    const source =
+      resolveRequestClientIp(
+        req,
+        routeOptions.trustedProxies,
+        routeOptions.allowRealIpFallback === true,
+      ) ?? req.socket?.remoteAddress;
+    const holdMs = signInDelayMs(source);
+    if (holdMs > 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, holdMs);
+      });
+    }
+    let user: Awaited<ReturnType<typeof authenticate>>;
+    try {
+      user = await authenticate(username, password);
+    } catch (err) {
+      // The right password, but a temporary one past its 24 hours (AM-23).
+      if (err instanceof TemporaryPasswordExpiredError) {
+        sendJson(res, 401, { error: { message: err.message, type: "temporary_password_expired" } });
+        return true;
+      }
+      // The right password for an account Root has disabled (AC-22).
+      if (err instanceof AccountDisabledError) {
+        sendJson(res, 401, { error: { message: err.message, type: "account_disabled" } });
+        return true;
+      }
+      throw err;
+    }
     if (!user) {
       const failure = recordLoginFailure(throttleKey);
       // The attempt number comes from the throttle rather than from a second
@@ -200,11 +400,47 @@ export async function handleGovernanceAuthRequest(
       if (failure.lockedOut) {
         await auditLoginLockout(username, failure.failures);
       }
+      const { spray } = noteSignInFailure(source, throttleKey);
+      if (spray && source) {
+        await auditSpraySuspected(source, spray.distinctAccounts, spray.failures);
+      }
       sendJson(res, 401, { error: { message: "Invalid credentials", type: "unauthorized" } });
       return true;
     }
+    // The second factor, for an account that has it on (AM-34). Asked for only after the
+    // password is right, and a wrong code counts against the account like a wrong password.
+    if (await hasTotp(user.id)) {
+      const code = (body as { code?: unknown }).code;
+      if (typeof code !== "string" || !code) {
+        sendJson(res, 401, {
+          error: { message: "Enter the code from your authenticator app.", type: "mfa_required" },
+        });
+        return true;
+      }
+      if (!(await verifySignInTotp(user.id, code))) {
+        const failure = recordLoginFailure(throttleKey);
+        await auditLoginFailure(username, Date.now(), failure.failures);
+        if (failure.lockedOut) {
+          await auditLoginLockout(username, failure.failures);
+        }
+        sendJson(res, 401, {
+          error: {
+            message: "The authenticator code is incorrect or has already been used.",
+            type: "mfa_failed",
+          },
+        });
+        return true;
+      }
+    }
     recordLoginSuccess(throttleKey);
-    const session = await issueSession(user);
+    // SM-9: a session cookie this browser already carried is not carried into the new sign-in.
+    // Whatever it was (a colleague's session on a shared machine, a planted cookie), it ends
+    // here rather than staying valid beside the new one.
+    const presentedToken = readCookie(req, SESSION_COOKIE_NAME);
+    if (presentedToken) {
+      await revokeSession(presentedToken);
+    }
+    const issued = await issueSession(user);
     // **The account must still be the one that was verified, now that its session
     // exists** (T76 for a deletion, T77 for the rest). A change between
     // `authenticate` reading the account and this session being written could not
@@ -212,18 +448,25 @@ export async function handleGovernanceAuthRequest(
     // it unwanted, a demotion leaves it with the old role. Confirmed under the
     // accounts lock: refused if the account is gone or its password changed, and
     // otherwise given the account's authority as it is now.
-    const current = await confirmSignInSession(user, session.token);
+    const current = await confirmSignInSession(user, issued.token);
     if (!current) {
       sendJson(res, 401, { error: { message: "Invalid credentials", type: "unauthorized" } });
       return true;
     }
+    // SM-11: one sign-in at a time. The account's other sessions end now, marked so that the
+    // browser holding one is told it was signed in elsewhere rather than that it expired.
+    const endedElsewhere = await endOtherSessionsForUser(current.id, issued.token);
     // Recorded once the sign-in is confirmed, and as the account now is (the QA of 2026-10-10):
     // recorded before, a sign-in the recheck refused left a "signed in" entry for nothing.
-    await auditLoginSuccess(current);
+    await auditLoginSuccess(current, { endedOtherSessions: endedElsewhere });
+    // What the person is told about the time since their last sign-in: when it was, failed
+    // attempts since, and a reset by Root (AM-30, AM-25).
+    const signInNotice = await recordSuccessfulSignIn(current.id);
     setSessionCookie(
       res,
-      session.token,
-      Math.floor((Date.parse(session.expiresAt) - Date.now()) / 1000),
+      issued.token,
+      Math.floor((Date.parse(issued.expiresAt) - Date.now()) / 1000),
+      arrivedOverTls(req, routeOptions),
     );
     sendJson(res, 200, {
       ok: true,
@@ -235,6 +478,9 @@ export async function handleGovernanceAuthRequest(
       ...(current.canAuthorPolicy !== undefined
         ? { canAuthorPolicy: current.canAuthorPolicy }
         : {}),
+      // A temporary password: the page shows only the password change (AM-24).
+      ...(current.mustChangePassword === true ? { mustChangePassword: true } : {}),
+      signInNotice,
     });
     return true;
   }
@@ -258,7 +504,6 @@ export async function handleGovernanceAuthRequest(
   }
 
   if (pathname === `${GOVERNANCE_AUTH_PATH_PREFIX}whoami` && req.method === "GET") {
-    const session = await resolveGovernanceSession(req);
     if (!session) {
       sendJson(res, 401, {
         error: { message: "Not logged in", type: GOVERNANCE_LOGIN_REQUIRED_TYPE },
@@ -302,6 +547,7 @@ export async function handleGovernanceAuthRequest(
       ...(session.canAuthorPolicy !== undefined
         ? { canAuthorPolicy: session.canAuthorPolicy }
         : {}),
+      ...(session.mustChangePassword === true ? { mustChangePassword: true } : {}),
       ...(await answersTo(session)),
     });
     return true;
@@ -414,17 +660,19 @@ export async function handleGovernanceAuthRequest(
     // Without it the very first session on an installation is the one session
     // the trail cannot show.
     await auditLoginSuccess(user);
-    const session = await issueSession(user);
+    await recordSuccessfulSignIn(user.id);
+    const rootSession = await issueSession(user);
     setSessionCookie(
       res,
-      session.token,
-      Math.floor((Date.parse(session.expiresAt) - Date.now()) / 1000),
+      rootSession.token,
+      Math.floor((Date.parse(rootSession.expiresAt) - Date.now()) / 1000),
+      arrivedOverTls(req, routeOptions),
     );
     sendJson(res, 200, {
       ok: true,
       username: user.username,
       role: user.role,
-      assignedAgents: session.assignedAgents,
+      assignedAgents: rootSession.assignedAgents,
       groupId: user.groupId,
     });
     return true;

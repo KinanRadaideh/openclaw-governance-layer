@@ -308,8 +308,12 @@ export async function handleGovernanceAgentControlRoutes(
         }
       }
     }
-    const { storeAttachment, AttachmentQuotaExceededError, AttachmentTooLargeError } =
-      await import("../governance/attachment-store.js");
+    const {
+      storeAttachment,
+      AttachmentQuotaExceededError,
+      AttachmentTooLargeError,
+      AttachmentTypeRefusedError,
+    } = await import("../governance/attachment-store.js");
     try {
       const stored = await storeAttachment(groupId, {
         content: req,
@@ -331,6 +335,11 @@ export async function handleGovernanceAgentControlRoutes(
         },
       });
     } catch (err) {
+      // 415 for a type the store does not accept (OWASP SCP FM-3, 2026-12-09).
+      if (err instanceof AttachmentTypeRefusedError) {
+        sendJson(res, 415, { error: { message: err.message, type: "attachment-rejected" } });
+        return true;
+      }
       if (err instanceof AttachmentTooLargeError || err instanceof AttachmentQuotaExceededError) {
         // 413 for both. They are different limits with the same shape, the
         // caller sent more than they may, and the message says which.

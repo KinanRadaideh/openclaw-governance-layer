@@ -161,6 +161,17 @@ export const ADMIN_ACTIONS = {
    * conclusion.
    */
   authFailuresSuppressed: "governance.auth.failures-suppressed",
+  /**
+   * A request presented a session the server no longer honours: ended after inactivity, past its
+   * limit, ended by a later sign-in, or never issued (OWASP SCP EL-19, 2026-12-09). Bounded and
+   * deduplicated in `session-audit.ts`.
+   */
+  authSessionRejected: "governance.auth.session-rejected",
+  /**
+   * One source failed sign-ins against several accounts in one window: password spraying, which
+   * every account's own limit stays under (OWASP SCP AM-31, 2026-12-09). Once per source per window.
+   */
+  authSpraySuspected: "governance.auth.spray-suspected",
   userCreate: "governance.account.create",
   userDelete: "governance.account.delete",
   /**
@@ -171,6 +182,22 @@ export const ADMIN_ACTIONS = {
   userDeleteFinish: "governance.account.delete-finish",
   userRoleChange: "governance.account.role",
   userPasswordReset: "governance.account.password-reset",
+  /** An account changed its own password, giving the current one (OWASP SCP AM-20, 2026-12-09). */
+  userPasswordChange: "governance.account.password-change",
+  /** Root disabled an account, ending its sessions, or enabled it again (OWASP SCP AC-22). */
+  /** Two-factor sign-in turned on or off, by the account or by Root (OWASP SCP AM-34). */
+  userMfaChange: "governance.account.mfa",
+  userDisable: "governance.account.disable",
+  userEnable: "governance.account.enable",
+  /**
+   * A person's request the governance surface refused: not permitted (403), or not valid (400,
+   * 413, 415), including a Chat-page request for another account's agent or conversation and a
+   * change sent from another site (OWASP SCP EL-15, EL-17; 2026-12-09). Bounded and deduplicated
+   * in `request-refusal-audit.ts`; the last one counts what the bound left out.
+   */
+  requestForbidden: "governance.request.forbidden",
+  requestInvalid: "governance.request.invalid",
+  requestRefused: "governance.request.refusals-suppressed",
   userAgentsChange: "governance.account.agents",
   /**
    * Root granted or withheld a User account's ability to write policy.

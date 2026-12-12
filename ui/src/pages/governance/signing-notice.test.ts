@@ -27,6 +27,30 @@ vi.mock("../../components/confirm-dialog.ts", () => ({
   },
 }));
 
+// The UI tests share one module cache per worker (`isolate: false`), so when another file has
+// already loaded the controller with the real dialog, the mock above never binds and the real
+// dialog opens instead (found 2026-12-09: the governance UI folder failed here whenever one more
+// file shifted the workers' order, even a one-line placeholder). This answers the real dialog the
+// way the mock would, so the test means the same thing in either ordering.
+let dialogAnswerer: MutationObserver | undefined;
+function answerRealDialogs(): void {
+  dialogAnswerer = new MutationObserver(() => {
+    for (const modal of document.querySelectorAll<HTMLElement>("openclaw-modal-dialog")) {
+      if (modal.dataset.answered) {
+        continue;
+      }
+      const buttons = modal.querySelectorAll<HTMLButtonElement>(".exec-approval-actions button");
+      if (buttons.length < 2) {
+        continue;
+      }
+      modal.dataset.answered = "true";
+      confirm.calls.push({ message: modal.getAttribute("description") ?? "" });
+      buttons[confirm.answer ? 0 : 1]!.click();
+    }
+  });
+  dialogAnswerer.observe(document.body, { childList: true, subtree: true });
+}
+
 // Real keys and a real handover, in the server's format: jsdom has SHA-512, so
 // the controller verifies the signature and a made-up one would be refused.
 function keyPair(): { publicKey: string; privateKey: KeyObject } {
@@ -128,9 +152,12 @@ beforeEach(() => {
   window.localStorage.clear();
   confirm.answer = true;
   confirm.calls.length = 0;
+  answerRealDialogs();
 });
 
 afterEach(() => {
+  dialogAnswerer?.disconnect();
+  dialogAnswerer = undefined;
   document.body.replaceChildren();
   window.localStorage.clear();
   vi.restoreAllMocks();

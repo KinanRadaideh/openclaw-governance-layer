@@ -184,13 +184,15 @@ describe("the hostile-input list", () => {
   it("enforces a per-account quota so one person cannot fill the disk", async () => {
     // Per account rather than installation-wide, so one uploader cannot deny
     // the feature to everybody else.
-    const big = new Uint8Array(MAX_ATTACHMENT_BYTES);
+    // Text, since 2026-12-09: unrecognised binary is refused by type before any quota is
+    // reached (OWASP SCP FM-3), and this test is about the quota.
+    const big = new Uint8Array(MAX_ATTACHMENT_BYTES).fill(0x61);
     for (let index = 0; index < 8; index += 1) {
       // Distinct content, or deduplication would make this test meaningless.
-      big[index] = index + 1;
+      big[index] = 0x62 + index;
       await store({ content: big.slice(), declaredName: `f${index}` });
     }
-    big[100] = 42;
+    big[100] = 0x7a;
     await expect(
       store({ content: big.slice(), declaredName: "one-too-many" }),
     ).rejects.toBeInstanceOf(AttachmentQuotaExceededError);

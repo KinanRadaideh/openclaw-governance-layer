@@ -38,11 +38,61 @@ export type GovernanceSession = {
   groupId?: string;
   /** For a User or Viewer, the Administrator answerable for them (M3). */
   managedBy?: string;
+  /**
+   * When the person last did something with this session (OWASP SCP SM-7, 2026-12-09). Absent on
+   * a session written before idle expiry existed, which then counts from `createdAt`. Only the
+   * person's actions move it: changes they make, a Chat message, or the page's activity ping on a
+   * click or key. The page's own background reads do not, or an unattended tab never idles.
+   */
+  lastActiveAt?: string;
+  /**
+   * Set when a later sign-in of the same account ended this session (SM-11). Kept, rather than
+   * the row deleted, until the session would have expired anyway, so a request presenting it can
+   * be told why it ended and recorded as such.
+   */
+  endedBy?: "signed-in-elsewhere";
+  /**
+   * When the person last entered their password again for a critical operation (OWASP SCP AM-33,
+   * 2026-12-09). Absent means only the sign-in itself, `createdAt`.
+   */
+  reauthenticatedAt?: string;
+  /**
+   * The account signed in with a temporary password Root set (AM-24): until it is changed, this
+   * session may do nothing else. Cleared on this session when the password changes.
+   */
+  mustChangePassword?: boolean;
 };
 
 type SessionsFile = { version: 1; sessions: GovernanceSession[] };
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+/** Default inactivity limit (SM-7). */
+export const DEFAULT_SESSION_IDLE_MINUTES = 30;
+/** How often, at most, activity is written to disk for one session. */
+const ACTIVITY_WRITE_INTERVAL_MS = 60_000;
+
+/**
+ * The inactivity limit in force. `OPENCLAW_GOVERNANCE_SESSION_IDLE_MINUTES` sets it, between 1 and
+ * 720 minutes (the absolute limit); anything else is the default. Read per call so an operator's
+ * change and a test's both apply without a restart of this module.
+ */
+export function sessionIdleMs(): number {
+  const raw = Number(process.env.OPENCLAW_GOVERNANCE_SESSION_IDLE_MINUTES);
+  const minutes =
+    Number.isFinite(raw) && raw >= 1 && raw <= 720 ? raw : DEFAULT_SESSION_IDLE_MINUTES;
+  return minutes * 60 * 1000;
+}
+
+/** Why a presented session is not honoured (EL-19). */
+export type SessionRejection =
+  | { reason: "unknown" }
+  | {
+      reason: "expired" | "idle" | "replaced";
+      userId: string;
+      username: string;
+      groupId?: string;
+    };
 
 async function ensureHomeDir(): Promise<void> {
   await mkdir(governanceHomeDir(), { recursive: true, mode: 0o700 });
@@ -53,8 +103,24 @@ async function readSessionsFile(): Promise<SessionsFile> {
   return existing ?? { version: 1, sessions: [] };
 }
 
+/** Past the absolute limit. Such rows are pruned at the next sign-in. */
 function isExpired(session: GovernanceSession, nowMs: number): boolean {
   return Date.parse(session.expiresAt) <= nowMs;
+}
+
+/** Why a stored session no longer works, or `undefined` while it does. */
+function endReason(
+  session: GovernanceSession,
+  nowMs: number,
+): "expired" | "idle" | "replaced" | undefined {
+  if (isExpired(session, nowMs)) {
+    return "expired";
+  }
+  if (session.endedBy === "signed-in-elsewhere") {
+    return "replaced";
+  }
+  const lastActive = Date.parse(session.lastActiveAt ?? session.createdAt);
+  return nowMs - lastActive >= sessionIdleMs() ? "idle" : undefined;
 }
 
 /**
@@ -91,6 +157,8 @@ export async function issueSession(user: {
   canAuthorPolicy?: boolean;
   groupId?: string;
   managedBy?: string;
+  /** Mirrored from the account: a temporary password must be changed first (AM-24). */
+  mustChangePassword?: boolean;
 }): Promise<GovernanceSession> {
   await ensureHomeDir();
   return withFileLock(sessionsFilePath(), async () => {
@@ -104,6 +172,7 @@ export async function issueSession(user: {
       username: user.username,
       role: user.role,
       createdAt: new Date(now).toISOString(),
+      lastActiveAt: new Date(now).toISOString(),
       expiresAt: new Date(now + SESSION_TTL_MS).toISOString(),
       assignedAgents: [...(user.assignedAgents ?? [])],
       // Tested against `undefined` rather than for truthiness, unlike the two
@@ -117,6 +186,7 @@ export async function issueSession(user: {
       // session without one cannot be issued through a supported path.
       ...(user.groupId ? { groupId: user.groupId } : {}),
       ...(user.managedBy ? { managedBy: user.managedBy } : {}),
+      ...(user.mustChangePassword === true ? { mustChangePassword: true } : {}),
     };
     // The stored record holds the fingerprint; the caller gets the real token,
     // which from here on exists only in the operator's cookie.
@@ -143,8 +213,19 @@ function tokensMatch(candidate: string, stored: string): boolean {
 }
 
 export async function verifySession(token: string): Promise<GovernanceSession | undefined> {
+  const result = await verifySessionDetailed(token);
+  return "session" in result ? result.session : undefined;
+}
+
+/**
+ * `verifySession`, saying why a presented token is refused (EL-19): ended after inactivity
+ * (SM-7), past the absolute limit, ended by a later sign-in (SM-11), or not a session at all.
+ */
+export async function verifySessionDetailed(
+  token: string,
+): Promise<{ session: GovernanceSession } | { rejected: SessionRejection }> {
   if (!token) {
-    return undefined;
+    return { rejected: { reason: "unknown" } };
   }
   const file = await readSessionsFile();
   const now = Date.now();
@@ -153,12 +234,135 @@ export async function verifySession(token: string): Promise<GovernanceSession | 
   // matched would leak the same information one step removed.
   const presented = fingerprintToken(token);
   const session = file.sessions.find((s) => tokensMatch(presented, s.token));
-  if (!session || isExpired(session, now)) {
-    return undefined;
+  if (!session) {
+    return { rejected: { reason: "unknown" } };
+  }
+  const ended = endReason(session, now);
+  if (ended) {
+    return {
+      rejected: {
+        reason: ended,
+        userId: session.userId,
+        username: session.username,
+        ...(session.groupId ? { groupId: session.groupId } : {}),
+      },
+    };
   }
   // Sessions written before agent scoping existed have no list; an undefined
   // reaching a permission check would throw rather than deny.
-  return { ...session, assignedAgents: session.assignedAgents ?? [] };
+  return { session: { ...session, assignedAgents: session.assignedAgents ?? [] } };
+}
+
+/**
+ * Records that the person acted through this session, so it does not end after inactivity
+ * (SM-7). Written at most once a minute per session unless `force`; a session already ended is
+ * left ended. Returns whether the session is live.
+ */
+export async function touchSessionActivity(
+  token: string,
+  opts: { force?: boolean; nowMs?: number } = {},
+): Promise<boolean> {
+  const now = opts.nowMs ?? Date.now();
+  const presented = fingerprintToken(token);
+  const current = (await readSessionsFile()).sessions.find((s) => tokensMatch(presented, s.token));
+  if (!current || endReason(current, now)) {
+    return false;
+  }
+  const last = Date.parse(current.lastActiveAt ?? current.createdAt);
+  if (!opts.force && now - last < ACTIVITY_WRITE_INTERVAL_MS) {
+    return true;
+  }
+  await ensureHomeDir();
+  return withFileLock(sessionsFilePath(), async () => {
+    const file = await readSessionsFile();
+    const session = file.sessions.find((s) => tokensMatch(presented, s.token));
+    if (!session || endReason(session, now)) {
+      return false;
+    }
+    session.lastActiveAt = new Date(now).toISOString();
+    await writeGovernanceJson(sessionsFilePath(), file);
+    return true;
+  });
+}
+
+/**
+ * Ends every other live session of an account (SM-11: one sign-in at a time). The sessions are
+ * marked rather than deleted, so a request presenting one is told it was ended by a later
+ * sign-in. Returns how many were ended.
+ */
+export async function endOtherSessionsForUser(userId: string, keepToken: string): Promise<number> {
+  await ensureHomeDir();
+  const keep = fingerprintToken(keepToken);
+  const now = Date.now();
+  return withFileLock(sessionsFilePath(), async () => {
+    const file = await readSessionsFile();
+    let ended = 0;
+    for (const session of file.sessions) {
+      if (session.userId === userId && session.token !== keep && !endReason(session, now)) {
+        session.endedBy = "signed-in-elsewhere";
+        ended += 1;
+      }
+    }
+    if (ended > 0) {
+      await writeGovernanceJson(sessionsFilePath(), file);
+    }
+    return ended;
+  });
+}
+
+/** Applies `change` to the live session `token` names, under the sessions lock. False if gone. */
+async function updateLiveSession(
+  token: string,
+  change: (session: GovernanceSession, nowMs: number) => void,
+): Promise<boolean> {
+  await ensureHomeDir();
+  const presented = fingerprintToken(token);
+  const now = Date.now();
+  return withFileLock(sessionsFilePath(), async () => {
+    const file = await readSessionsFile();
+    const session = file.sessions.find((s) => tokensMatch(presented, s.token));
+    if (!session || endReason(session, now)) {
+      return false;
+    }
+    change(session, now);
+    await writeGovernanceJson(sessionsFilePath(), file);
+    return true;
+  });
+}
+
+/** Records that this session's holder just entered their password again (AM-33). */
+export function markSessionReauthenticated(token: string): Promise<boolean> {
+  return updateLiveSession(token, (session, now) => {
+    session.reauthenticatedAt = new Date(now).toISOString();
+    session.lastActiveAt = new Date(now).toISOString();
+  });
+}
+
+/** The temporary password was replaced: this session may act normally again (AM-24). */
+export function clearMustChangePassword(token: string): Promise<boolean> {
+  return updateLiveSession(token, (session, now) => {
+    delete session.mustChangePassword;
+    // Choosing the new password was entering a password.
+    session.reauthenticatedAt = new Date(now).toISOString();
+  });
+}
+
+/** Deletes every session of an account except one (a password change keeps the one that made it). */
+export async function revokeOtherSessionsForUser(
+  userId: string,
+  keepToken: string,
+): Promise<number> {
+  await ensureHomeDir();
+  const keep = fingerprintToken(keepToken);
+  return withFileLock(sessionsFilePath(), async () => {
+    const file = await readSessionsFile();
+    const before = file.sessions.length;
+    file.sessions = file.sessions.filter((s) => s.userId !== userId || s.token === keep);
+    if (file.sessions.length !== before) {
+      await writeGovernanceJson(sessionsFilePath(), file);
+    }
+    return before - file.sessions.length;
+  });
 }
 
 export async function revokeSession(token: string): Promise<void> {

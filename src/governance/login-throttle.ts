@@ -7,9 +7,13 @@
 // time a governance login is attempted, so this second credential needs its
 // own throttle.
 //
-// Deliberately in-memory: a restart clearing the counters is acceptable (an
-// attacker cannot force a Gateway restart from here), and it keeps failed
-// login attempts out of persistent storage.
+// **Kept on disk since 2026-12-09** (OWASP Secure Coding Practices AM-19). It was in memory, on
+// the reasoning that an attacker cannot force a restart from here; but a restart happens for
+// other reasons (an update, a crash, the operator), and each one gave every locked account a
+// fresh five guesses. The table is now written to `login-throttle.json` in the governance
+// directory (mode 0600) after every change and read back on first use, so a lockout lasts its
+// fifteen minutes whatever the process does. What is stored is what the table already held:
+// canonical account names, counts and times, never a password.
 //
 // **There is no command line any more, and this paragraph is kept because the
 // reasoning outlives it.** Until 2026-09-07 `governance login` existed and was
@@ -24,7 +28,10 @@
 // inherits the same limitation and owes the same record. The removed surface's
 // source is archived in `old-docs/removed-cli-surface/`.
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { canonicalAccountName } from "./account-name.js";
+import { governanceHomeDir } from "./paths.js";
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCKOUT_MS = 15 * 60 * 1000;
@@ -33,6 +40,66 @@ export const MAX_TRACKED_KEYS = 1000;
 type AttemptRecord = { failures: number; firstFailureAtMs: number; lockedUntilMs?: number };
 
 const attempts = new Map<string, AttemptRecord>();
+
+/** Which governance directory the table was read from; another one is read afresh. */
+let loadedFrom: string | undefined;
+
+function storePath(): string {
+  return join(governanceHomeDir(), "login-throttle.json");
+}
+
+function isRecord(value: unknown): value is AttemptRecord {
+  const record = value as AttemptRecord;
+  return (
+    typeof record === "object" &&
+    record !== null &&
+    Number.isFinite(record.failures) &&
+    Number.isFinite(record.firstFailureAtMs) &&
+    (record.lockedUntilMs === undefined || Number.isFinite(record.lockedUntilMs))
+  );
+}
+
+/** Reads the stored table once per governance directory. A missing or damaged file is empty. */
+function ensureLoaded(): void {
+  const path = storePath();
+  if (loadedFrom === path) {
+    return;
+  }
+  attempts.clear();
+  loadedFrom = path;
+  try {
+    const stored = JSON.parse(readFileSync(path, "utf8")) as { attempts?: Record<string, unknown> };
+    for (const [key, record] of Object.entries(stored.attempts ?? {}).slice(0, MAX_TRACKED_KEYS)) {
+      if (isRecord(record)) {
+        attempts.set(key, record);
+      }
+    }
+  } catch {
+    // Nothing stored yet, or unreadable: start empty, as the in-memory table always did.
+  }
+}
+
+/**
+ * Writes the table. Best-effort: a sign-in must not fail because its throttle could not be saved;
+ * the table in memory still protects this process.
+ */
+function persist(): void {
+  try {
+    const path = storePath();
+    mkdirSync(governanceHomeDir(), { recursive: true, mode: 0o700 });
+    const temporary = `${path}.${process.pid}.tmp`;
+    writeFileSync(
+      temporary,
+      JSON.stringify({ version: 1, attempts: Object.fromEntries(attempts) }),
+      {
+        mode: 0o600,
+      },
+    );
+    renameSync(temporary, path);
+  } catch {
+    // See above.
+  }
+}
 
 /**
  * When a record would lapse on its own: the moment it stops protecting anything.
@@ -153,6 +220,7 @@ export type ThrottleState = { allowed: boolean; retryAfterSeconds?: number };
 
 /** Checks whether this key may attempt a login right now. */
 export function checkLoginAllowed(key: string, nowMs = Date.now()): ThrottleState {
+  ensureLoaded();
   // Exempt for the same reason `recordLoginFailure` exempts it: the route calls
   // this immediately before recording, so evicting the key here would destroy
   // the counter one step earlier than the bug this closes did.
@@ -184,10 +252,12 @@ export function checkLoginAllowed(key: string, nowMs = Date.now()): ThrottleStat
 export type LoginFailureResult = { failures: number; lockedOut: boolean };
 
 export function recordLoginFailure(key: string, nowMs = Date.now()): LoginFailureResult {
+  ensureLoaded();
   prune(nowMs, key);
   const record = attempts.get(key);
   if (!record || nowMs - record.firstFailureAtMs > WINDOW_MS) {
     attempts.set(key, { failures: 1, firstFailureAtMs: nowMs });
+    persist();
     return { failures: 1, lockedOut: false };
   }
   const alreadyLocked = record.lockedUntilMs !== undefined && record.lockedUntilMs > nowMs;
@@ -195,6 +265,7 @@ export function recordLoginFailure(key: string, nowMs = Date.now()): LoginFailur
   if (record.failures >= MAX_ATTEMPTS) {
     record.lockedUntilMs = nowMs + LOCKOUT_MS;
   }
+  persist();
   return {
     failures: record.failures,
     lockedOut: !alreadyLocked && record.lockedUntilMs !== undefined,
@@ -202,7 +273,10 @@ export function recordLoginFailure(key: string, nowMs = Date.now()): LoginFailur
 }
 
 export function recordLoginSuccess(key: string): void {
-  attempts.delete(key);
+  ensureLoaded();
+  if (attempts.delete(key)) {
+    persist();
+  }
 }
 
 /**
@@ -221,10 +295,22 @@ export function recordLoginSuccess(key: string): void {
  * with nothing anywhere explaining why.
  */
 export function forgetLoginThrottle(username: string): void {
-  attempts.delete(loginThrottleKey(username));
+  ensureLoaded();
+  if (attempts.delete(loginThrottleKey(username))) {
+    persist();
+  }
 }
 
 /** Test-only reset so suites do not leak throttle state into each other. */
 export function resetLoginThrottle(): void {
   attempts.clear();
+  // Marked as loaded for the directory now in force (a path, no file access), so the reset table
+  // is not refilled from a file an earlier test wrote. Another directory is still read afresh.
+  loadedFrom = storePath();
+}
+
+/** Test-only: forget the table in memory as a restarted process would, keeping the stored file. */
+export function simulateThrottleRestartForTests(): void {
+  attempts.clear();
+  loadedFrom = undefined;
 }

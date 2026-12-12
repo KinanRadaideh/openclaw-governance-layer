@@ -111,3 +111,30 @@ export type GovernanceKillResult = {
    */
   saveError?: string;
 };
+
+// Moved from `api.ts` on 2026-12-09 to keep that file within its line limit.
+/**
+ * What the server records about an attachment, and all it ever returns.
+ *
+ * No content and no URL to fetch content: nothing in this layer renders an
+ * attachment back. An SVG is a script, and the governance dashboard, which
+ * holds the session that administers the installation, is the worst place in
+ * it to run one.
+ */
+export type GovernanceAttachment = {
+  sha256: string;
+  bytes: number;
+  mimeType: string;
+  declaredName: string;
+};
+
+/**
+ * Who can reach one agent, by assignment.
+ *
+ * `assignedTo` being empty is a real and important answer, an agent nobody
+ * has been given, and is rendered as such rather than as an absent section.
+ */
+export type GovernanceAgentAccess = {
+  agentId: string;
+  assignedTo: string[];
+};

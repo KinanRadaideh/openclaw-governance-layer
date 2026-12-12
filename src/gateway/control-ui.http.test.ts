@@ -2962,6 +2962,47 @@ describe("handleControlUiHttpRequest", () => {
     });
   });
 
+  // OWASP SCP DP-4 / DP-6 (2026-12-09): source maps carry the original sources and comments.
+  it("does not serve source maps from the bundled UI", async () => {
+    await withControlUiRoot({
+      fn: async (tmp) => {
+        await writeAssetFile(tmp, "app-AbCd1234.js.map", '{"version":3,"sources":["a.ts"]}');
+
+        const { res, end, handled } = await runControlUiRequest({
+          url: "/assets/app-AbCd1234.js.map",
+          method: "GET",
+          rootPath: tmp,
+          rootKind: "bundled",
+        });
+
+        expectNotFoundResponse({ handled, res, end });
+      },
+    });
+  });
+
+  it("serves bundled source maps when an operator opts in for debugging", async () => {
+    process.env.OPENCLAW_CONTROL_UI_SOURCEMAPS = "1";
+    try {
+      await withControlUiRoot({
+        fn: async (tmp) => {
+          await writeAssetFile(tmp, "app-AbCd1234.js.map", '{"version":3,"sources":["a.ts"]}');
+
+          const { end, handled } = await runControlUiRequest({
+            url: "/assets/app-AbCd1234.js.map",
+            method: "GET",
+            rootPath: tmp,
+            rootKind: "bundled",
+          });
+
+          expect(handled).toBe(true);
+          expect(String(end.mock.calls[0]?.[0] ?? "")).toContain('"version":3');
+        },
+      });
+    } finally {
+      delete process.env.OPENCLAW_CONTROL_UI_SOURCEMAPS;
+    }
+  });
+
   it("preserves standalone compressed files in configured roots", async () => {
     await withControlUiRoot({
       fn: async (tmp) => {

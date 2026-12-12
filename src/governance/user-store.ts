@@ -49,18 +49,18 @@ export {
   type GovernanceUserRecord,
 } from "./account-file.js";
 export { authenticate, confirmSignInSession, setUserPassword } from "./account-credentials.js";
+export { PasswordRejectedError } from "./password-policy.js";
 import {
   accountMayAuthorPolicy,
   canonicalUsername,
   ensureHomeDir,
-  MIN_PASSWORD_LENGTH,
-  PasswordTooShortError,
   readUsersFile,
   toRecord,
   type GovernanceUser,
   type GovernanceUserRecord,
   type UsersFile,
 } from "./account-file.js";
+import { assertPasswordAcceptable } from "./password-policy.js";
 import { writeGovernanceJson } from "./state-file.js";
 
 /**
@@ -240,9 +240,8 @@ export async function createUser(
     if (normalized.length > MAX_USERNAME_LENGTH) {
       throw new Error(`username must be at most ${MAX_USERNAME_LENGTH} characters in length`);
     }
-    if (input.password.length < MIN_PASSWORD_LENGTH) {
-      throw new PasswordTooShortError();
-    }
+    // The whole password policy, not only its length (OWASP SCP AM-16, 2026-12-09).
+    assertPasswordAcceptable(input.password, normalized);
     const canonical = canonicalUsername(normalized);
     // ------------------------------------------------------------------
     // **A username may not be one of the ledger's labelled origins.**

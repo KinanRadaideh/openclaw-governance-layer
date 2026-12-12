@@ -120,6 +120,35 @@ export class AttachmentQuotaExceededError extends Error {
   }
 }
 
+/**
+ * The types an attachment may be (OWASP Secure Coding Practices FM-3, 2026-12-09): what a prompt
+ * needs, which is text and code, images, PDFs and ZIP-based documents. Judged on the sniffed type,
+ * never the name or the declared type. An executable, or bytes nothing here recognises, is
+ * refused before it is stored: the Gateway never runs an attachment, but the agent it is handed
+ * to may be able to, and nothing a person needs to show an agent arrives in that shape.
+ */
+export const ACCEPTED_ATTACHMENT_TYPES: ReadonlySet<string> = new Set([
+  "text/plain",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/pdf",
+  "application/zip",
+]);
+
+/** What `sniffMimeType` calls a Windows, Linux or macOS executable. */
+const EXECUTABLE_TYPE = "application/x-executable";
+
+export class AttachmentTypeRefusedError extends Error {
+  constructor(sniffed: string) {
+    super(
+      `This kind of file is not accepted (${sniffed === EXECUTABLE_TYPE ? "an executable program" : "unrecognised binary content"}). Attach text, images (PNG, JPEG, GIF, WebP), PDFs or ZIP-based documents.`,
+    );
+    this.name = "AttachmentTypeRefusedError";
+  }
+}
+
 export type StoredAttachment = {
   /** Content address. Also the on-disk filename, so no attacker string is one. */
   sha256: string;
@@ -268,6 +297,26 @@ export function sniffMimeType(bytes: Uint8Array): string {
   if (startsWith(0x25, 0x50, 0x44, 0x46)) {
     return "application/pdf";
   }
+  if (
+    startsWith(0x52, 0x49, 0x46, 0x46) &&
+    bytes.length >= 12 &&
+    String.fromCharCode(...bytes.slice(8, 12)) === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  // Executables, named so a refusal can say what it refused (FM-3): Windows (MZ), Linux (ELF),
+  // and macOS (Mach-O, both byte orders and the universal header).
+  if (
+    startsWith(0x4d, 0x5a) ||
+    startsWith(0x7f, 0x45, 0x4c, 0x46) ||
+    startsWith(0xfe, 0xed, 0xfa, 0xce) ||
+    startsWith(0xfe, 0xed, 0xfa, 0xcf) ||
+    startsWith(0xce, 0xfa, 0xed, 0xfe) ||
+    startsWith(0xcf, 0xfa, 0xed, 0xfe) ||
+    startsWith(0xca, 0xfe, 0xba, 0xbe)
+  ) {
+    return EXECUTABLE_TYPE;
+  }
   if (startsWith(0x50, 0x4b, 0x03, 0x04)) {
     // Also every office format, which is a zip. Recorded as what it provably
     // is rather than as what the extension suggests.
@@ -281,7 +330,29 @@ export function sniffMimeType(bytes: Uint8Array): string {
   ) {
     return "text/plain";
   }
+  // Text in any language: valid UTF-8 with no control characters but tab and line ends
+  // (FM-3, 2026-12-09; before, anything beyond ASCII was "octet-stream").
+  if (bytes.length > 0 && isPlainUtf8Text(bytes)) {
+    return "text/plain";
+  }
   return "application/octet-stream";
+}
+
+function isPlainUtf8Text(bytes: Uint8Array): boolean {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const allowedControl = code === 0x09 || code === 0x0a || code === 0x0d;
+    if ((code < 0x20 && !allowedControl) || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The declared name, made safe to record. Never used as a path component. */
@@ -340,6 +411,10 @@ export async function storeAttachment(
   },
 ): Promise<StoredAttachment> {
   const bytes = await readCapped(input.content);
+  const sniffed = sniffMimeType(bytes);
+  if (!ACCEPTED_ATTACHMENT_TYPES.has(sniffed)) {
+    throw new AttachmentTypeRefusedError(sniffed);
+  }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
 
   // Read outside the lock deliberately: it is the streaming cap that bounds
@@ -373,7 +448,7 @@ export async function storeAttachment(
     const record: StoredAttachment = {
       sha256,
       bytes: bytes.byteLength,
-      mimeType: sniffMimeType(bytes),
+      mimeType: sniffed,
       declaredName: safeDeclaredName(input.declaredName),
       storedAt: new Date().toISOString(),
       storedBy: input.storedBy,

@@ -75,14 +75,51 @@ export type GovernanceUser = {
    * hat it was done in.
    */
   managedBy?: string;
+  /**
+   * Hashes of the account's earlier passwords, newest first, at most five (OWASP SCP AM-26,
+   * 2026-12-09). Never leaves the store: `toRecord` drops it with the current hash.
+   */
+  passwordHistory?: string[];
+  /** When the password last changed, by its holder or by Root. */
+  passwordChangedAt?: string;
+  /** Root set this password, so it is temporary and must be replaced at sign-in (AM-24). */
+  mustChangePassword?: boolean;
+  /** When a temporary password stops signing in (AM-23). */
+  temporaryPasswordExpiresAt?: string;
+  /** Root reset this account's password: told to the holder at their next sign-in (AM-25). */
+  passwordResetNotice?: { at: string; by?: string };
+  /** The last successful sign-in (AM-30, AC-21). */
+  lastSignInAt?: string;
+  /** Failed sign-ins since the last successful one, told to the holder at the next (AM-30). */
+  failedSignInsSinceLast?: number;
+  lastFailedSignInAt?: string;
+  /** Set while Root has disabled the account: it cannot sign in (AC-22). */
+  disabledAt?: string;
+  /** Two-factor sign-in (AM-34): the authenticator secret, set once a code has confirmed it. */
+  totpSecret?: string;
+  /** A secret being enrolled, not yet confirmed by a code. */
+  totpPendingSecret?: string;
+  /** The last code's time step, so a code cannot be used twice. */
+  totpLastUsedStep?: number;
+  /** When two-factor sign-in was turned on. The one TOTP field that leaves the store. */
+  totpEnabledAt?: string;
 };
+
+/** Fields that hold credentials and never leave the accounts file. */
+const CREDENTIAL_FIELDS = [
+  "passwordHash",
+  "passwordHistory",
+  "totpSecret",
+  "totpPendingSecret",
+  "totpLastUsedStep",
+] as const;
 
 /** Whether a stored account may author policy. Absent means yes. See the field. */
 export function accountMayAuthorPolicy(user: { canAuthorPolicy?: boolean }): boolean {
   return user.canAuthorPolicy !== false;
 }
 
-export type GovernanceUserRecord = Omit<GovernanceUser, "passwordHash">;
+export type GovernanceUserRecord = Omit<GovernanceUser, (typeof CREDENTIAL_FIELDS)[number]>;
 
 /** The document on disk. */
 export type UsersFile = { version: 1; users: GovernanceUser[] };
@@ -113,7 +150,14 @@ export async function readUsersFile(): Promise<UsersFile> {
 }
 
 export function toRecord(user: GovernanceUser): GovernanceUserRecord {
-  const { passwordHash: _passwordHash, ...record } = user;
+  const {
+    passwordHash: _passwordHash,
+    passwordHistory: _passwordHistory,
+    totpSecret: _totpSecret,
+    totpPendingSecret: _totpPendingSecret,
+    totpLastUsedStep: _totpLastUsedStep,
+    ...record
+  } = user;
   return record;
 }
 

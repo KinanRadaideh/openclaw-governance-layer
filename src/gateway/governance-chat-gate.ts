@@ -60,8 +60,15 @@ import {
   MAX_CONCURRENT_PROMPTS_PER_ACCOUNT,
   PROMPT_TIMEOUT_MS,
 } from "../governance/prompt-runs.js";
+import { auditRefusedRequest } from "../governance/request-refusal-audit.js";
 import { type GovernanceRole, roleAtLeast } from "../governance/roles.js";
-import { type GovernanceSession, verifySession } from "../governance/session-tokens.js";
+import { auditRejectedSession } from "../governance/session-audit.js";
+import {
+  type GovernanceSession,
+  touchSessionActivity,
+  verifySession,
+  verifySessionDetailed,
+} from "../governance/session-tokens.js";
 import { normalizeAgentId } from "../routing/session-key.js";
 import { parseAgentSessionKey } from "../sessions/session-key-utils.js";
 import { SYSTEM_AGENT_ID } from "../system-agent/agent-id.js";
@@ -472,6 +479,29 @@ function idempotencyKeyOf(params: unknown): string | undefined {
   return typeof key === "string" && key ? key : undefined;
 }
 
+/**
+ * A request for an agent or conversation outside the account's reach, refused and recorded
+ * (OWASP SCP EL-17, 2026-12-09; bounded in `request-refusal-audit.ts`).
+ */
+async function refuseAccess(
+  session: GovernanceSession,
+  method: string,
+  message: string,
+): Promise<ChatGateOutcome> {
+  await auditRefusedRequest({
+    kind: "access",
+    request: `chat ${method}`,
+    detail: message,
+    actor: {
+      name: session.username,
+      role: session.role,
+      userId: session.userId,
+      ...(session.groupId ? { groupId: session.groupId } : {}),
+    },
+  });
+  return { error: refusal(message) };
+}
+
 /** A turn request's message text, noted for a run stopped before its turn (T47 finding W). */
 function messageOf(params: unknown): string | undefined {
   const message =
@@ -626,12 +656,24 @@ export async function governChatRequest(input: {
   if (!systemAgent && !isAgentMethod(method)) {
     return undefined;
   }
-  const session = client.governanceSessionToken
-    ? await verifySession(client.governanceSessionToken)
-    : undefined;
+  const token = client.governanceSessionToken;
+  const verified = token ? await verifySessionDetailed(token) : undefined;
+  const session = verified && "session" in verified ? verified.session : undefined;
+  if (token && verified && "rejected" in verified) {
+    // A Chat page holding an ended session is recorded as the dashboard's is (EL-19).
+    await auditRejectedSession(token, verified.rejected);
+  }
   if (!session) {
     client.governanceChatAccount = undefined;
     return { error: refusal(SIGN_IN_FIRST) };
+  }
+  if (session.mustChangePassword) {
+    // A temporary password opens nothing but the password change (OWASP SCP AM-24).
+    return {
+      error: refusal(
+        "This account is using a temporary password set by Root. Choose a new password on the Governance page first.",
+      ),
+    };
   }
   const segment = chatConversationSegment(session.username);
   // Kept current for the connection's live events: a sign-out or an account change shows here
@@ -689,18 +731,22 @@ export async function governChatRequest(input: {
   const named = agentsNamedBy(params, cfg);
   for (const agentId of named) {
     if (!allowed.has(agentId)) {
-      return { error: refusal(notYours(session, agentId)) };
+      return refuseAccess(session, method, notYours(session, agentId));
     }
   }
   const keys = sessionKeysNamedBy(params);
   if (keys.some((key) => !ownsSessionKey(key, segment))) {
-    return { error: refusal(notYourConversation(session)) };
+    return refuseAccess(session, method, notYourConversation(session));
   }
   const turn = startsTurn(method, params);
   if (turn && keys.length === 0) {
     // With no conversation named, the host would run the turn in the agent's shared main
     // conversation, which belongs to nobody here.
-    return { error: refusal(notYourConversation(session)) };
+    return refuseAccess(session, method, notYourConversation(session));
+  }
+  if (turn && token) {
+    // Sending a message is the person acting (SM-7); reading history is not.
+    await touchSessionActivity(token);
   }
   // A message to a locked agent is refused before the model is reached, as the governance
   // page's own conversation refuses it (2026-12-02, T47 6k, found by Mohammad: a locked agent
