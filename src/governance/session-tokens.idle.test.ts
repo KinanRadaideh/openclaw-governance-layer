@@ -94,4 +94,30 @@ describe("verifySessionDetailed", () => {
     expect(await verifySession(keep.token)).toBeDefined();
     expect(await verifySessionDetailed(other.token)).toEqual({ rejected: { reason: "unknown" } });
   });
+
+  it("revokeOtherSessionsForUser counts only sessions that were still live", async () => {
+    // Seen on the VPS (OWASP row 1.2): a sign-in elsewhere had already ended the other session,
+    // and the password change still reported "1 other session(s) ended".
+    const replaced = await issueSession(user);
+    const keep = await issueSession(user);
+    expect(await endOtherSessionsForUser(user.id, keep.token)).toBe(1);
+    expect(await revokeOtherSessionsForUser(user.id, keep.token)).toBe(0);
+    expect(await verifySessionDetailed(replaced.token)).toEqual({
+      rejected: { reason: "unknown" },
+    });
+    expect(await verifySession(keep.token)).toBeDefined();
+  });
+
+  it("revokeOtherSessionsForUser counts the live one and not the ended one beside it", async () => {
+    const ended = await issueSession(user);
+    const live = await issueSession(user);
+    // `live` signs in after `ended`: `ended` is marked replaced, `live` stays live.
+    expect(await endOtherSessionsForUser(user.id, live.token)).toBe(1);
+    const changer = await issueSession(user);
+    expect(await revokeOtherSessionsForUser(user.id, changer.token)).toBe(1);
+    for (const gone of [ended, live]) {
+      expect(await verifySessionDetailed(gone.token)).toEqual({ rejected: { reason: "unknown" } });
+    }
+    expect(await verifySession(changer.token)).toBeDefined();
+  });
 });

@@ -8,17 +8,23 @@
 // action gets the same prompt without knowing about it.
 import { t } from "../../i18n/index.ts";
 import { GovernanceApiError } from "./api.errors.ts";
-import { MFA_REQUIRED_TYPE, REAUTH_REQUIRED_TYPE } from "./api.security.ts";
+import { MFA_REQUIRED_TYPE, REAUTH_FAILED_TYPE, REAUTH_REQUIRED_TYPE } from "./api.security.ts";
 
 /**
  * Runs `attempt`; if the server answers that the password must be entered again, asks for it,
  * sends it through `reauthenticate`, and runs `attempt` once more. A cancelled prompt rethrows the
  * original refusal, so the panel shows it as any refusal.
+ *
+ * A wrong password asks again, with the server's "Your password is incorrect." in the dialog
+ * (OWASP row 1.7 on the VPS, 2026-12-13: the dialog used to close and the page jumped to its top
+ * to show the error, so the person had to scroll back and press the button again). Every wrong
+ * password still counts toward the account's lockout, whose refusal ends the asking.
  */
 export async function withReauthentication<T>(
   attempt: () => Promise<T>,
   reauthenticate: (password: string) => Promise<unknown>,
-  prompt: () => Promise<string | null> = () => promptForPassword(),
+  prompt: (error?: string) => Promise<string | null> = (error) =>
+    promptForPassword(document, error),
 ): Promise<T> {
   try {
     return await attempt();
@@ -26,11 +32,22 @@ export async function withReauthentication<T>(
     if (!(err instanceof GovernanceApiError) || err.errorType !== REAUTH_REQUIRED_TYPE) {
       throw err;
     }
-    const password = await prompt();
-    if (!password) {
-      throw err;
+    let error: string | undefined;
+    for (;;) {
+      const password = await prompt(error);
+      if (!password) {
+        throw err;
+      }
+      try {
+        await reauthenticate(password);
+        break;
+      } catch (wrong) {
+        if (!(wrong instanceof GovernanceApiError) || wrong.errorType !== REAUTH_FAILED_TYPE) {
+          throw wrong;
+        }
+        error = wrong.message;
+      }
     }
-    await reauthenticate(password);
     return attempt();
   }
 }
@@ -64,13 +81,17 @@ export async function withSecondFactor<T>(
  */
 let open: Promise<string | null> | undefined;
 
-export function promptForPassword(doc: Document = document): Promise<string | null> {
+export function promptForPassword(
+  doc: Document = document,
+  error?: string,
+): Promise<string | null> {
   return promptForSecret(doc, {
     title: t("governance.security.reauthTitle"),
     hint: t("governance.security.reauthHint"),
     label: t("governance.security.currentPassword"),
     type: "password",
     autocomplete: "current-password",
+    error,
   });
 }
 
@@ -87,7 +108,15 @@ export function promptForCode(doc: Document = document): Promise<string | null> 
 
 function promptForSecret(
   doc: Document,
-  text: { title: string; hint: string; label: string; type: string; autocomplete: string },
+  text: {
+    title: string;
+    hint: string;
+    label: string;
+    type: string;
+    autocomplete: string;
+    /** The previous answer was wrong: say so above the box. */
+    error?: string;
+  },
 ): Promise<string | null> {
   open ??= new Promise<string | null>((resolve) => {
     const dialog = doc.createElement("dialog");
@@ -113,7 +142,15 @@ function promptForSecret(
     const row = doc.createElement("div");
     row.style.cssText = "display:flex;gap:0.5rem;margin-top:0.75rem;justify-content:flex-end";
     row.append(cancel, confirm);
-    dialog.append(title, hint, input, row);
+    dialog.append(title, hint);
+    if (text.error) {
+      const error = doc.createElement("p");
+      error.className = "governance-reauth-dialog__error";
+      error.setAttribute("role", "alert");
+      error.textContent = text.error;
+      dialog.append(error);
+    }
+    dialog.append(input, row);
     let settled = false;
     const finish = (value: string | null) => {
       if (settled) {

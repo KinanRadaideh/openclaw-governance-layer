@@ -194,6 +194,31 @@ describe("EL-15 and EL-17 at the route", () => {
     expect(asked.body.error.type).toBe("reauth_required");
     expect(await ledgerOf(group, ADMIN_ACTIONS.requestForbidden)).toHaveLength(0);
   });
+
+  it("records a wrong password at the re-check once, as a failed sign-in, not as a forbidden request", async () => {
+    // OWASP row 1.7 on the VPS (2026-12-13): one wrong password in "Confirm with your password"
+    // wrote both a failed sign-in and "POST session/reauth refused, not permitted (403): Your
+    // password is incorrect.", which reads as a permission refusal and counts the same act twice.
+    const token = await signIn("boss", ROOT_PW);
+    const wrongReauth = await call("session/reauth", {
+      ...json({ password: "nope" }),
+      cookie: token,
+    });
+    expect(wrongReauth.body.error.type).toBe("reauth_failed");
+    const wrongChange = await call("password/change", {
+      ...json({ currentPassword: "nope", newPassword: "Fresh-Harbor-Quill-4" }),
+      cookie: token,
+    });
+    expect(wrongChange.body.error.type).toBe("reauth_failed");
+    expect(await ledgerOf(group, ADMIN_ACTIONS.requestForbidden)).toHaveLength(0);
+    expect(await ledgerOf(INSTALLATION_LEDGER_GROUP, ADMIN_ACTIONS.requestForbidden)).toHaveLength(
+      0,
+    );
+    const failed = (await tailLedger(INSTALLATION_LEDGER_GROUP, 5000)).filter(
+      (e) => e.toolName === "governance.auth.login-failed",
+    );
+    expect(failed).toHaveLength(2);
+  });
 });
 
 describe("EL-17 at the Chat gate", () => {
@@ -242,5 +267,79 @@ describe("FM-3 at the route", () => {
     });
     expect(answer.status).toBe(415);
     expect(answer.body.error.message).toMatch(/executable program/);
+  });
+});
+
+describe("FM-3 at the Chat gate", () => {
+  // T47-OWASP 5.1 on the VPS (2026-12-13): a Windows program attached on the Chat page was
+  // accepted and read by the agent from its inbox; only the governance page's upload route
+  // checked the type.
+  async function ullaSession() {
+    const { listUsers } = await import("../governance/user-store.js");
+    const alice = (await listUsers(group)).find((u) => u.username === "alice")!;
+    const user = await createUser(
+      {
+        username: "ulla",
+        password: "River-Stone-Owl-5",
+        role: "user",
+        groupId: group,
+        managedBy: alice.id,
+      },
+      "bootstrap",
+    );
+    return issueSession({ ...user, assignedAgents: ["agent-a"] });
+  }
+
+  const send = (token: string, content: string, fileName: string) =>
+    governChatRequest({
+      method: "chat.send",
+      params: {
+        sessionKey: "agent:agent-a:chat-ulla",
+        message: "what's this file?",
+        idempotencyKey: `run-${fileName}`,
+        attachments: [{ fileName, mimeType: "application/octet-stream", content }],
+      },
+      client: {
+        connect: { client: { id: "openclaw-control-ui" } },
+        governanceSessionToken: token,
+      },
+      getConfig: () => ({}) as OpenClawConfig,
+    });
+
+  it("refuses an executable with the upload route's sentence, and records it", async () => {
+    const session = await ullaSession();
+    const exe = Buffer.concat([Buffer.from("MZ"), Buffer.alloc(100, 0x90)]).toString("base64");
+    const outcome = await send(session.token, exe, "Project7.exe");
+    expect(outcome && "error" in outcome && outcome.error?.message).toMatch(
+      /^This kind of file is not accepted \(an executable program\)/,
+    );
+    const entries = await ledgerOf(group, ADMIN_ACTIONS.requestInvalid);
+    expect(
+      entries.some((e) => e.resource.includes("chat chat.send refused, invalid request")),
+    ).toBe(true);
+  });
+
+  it("judges the bytes, not the name: an executable called .txt is refused too", async () => {
+    const session = await ullaSession();
+    const elf = `data:text/plain;base64,${Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(60, 1)]).toString("base64")}`;
+    const outcome = await send(session.token, elf, "notes.txt");
+    expect(outcome && "error" in outcome && outcome.error?.message).toMatch(/executable program/);
+  });
+
+  it("lets text in any language and a PNG through", async () => {
+    const session = await ullaSession();
+    const arabic = Buffer.from("مرحبا بالعالم\n", "utf8").toString("base64");
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(40, 0),
+    ]).toString("base64");
+    for (const [content, name] of [
+      [arabic, "arabic.txt"],
+      [png, "pic.png"],
+    ] as const) {
+      const outcome = await send(session.token, content, name);
+      const message = outcome && "error" in outcome ? (outcome.error?.message ?? "") : "";
+      expect(message).not.toMatch(/This kind of file is not accepted/);
+    }
   });
 });

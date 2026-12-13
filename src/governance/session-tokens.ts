@@ -347,21 +347,28 @@ export function clearMustChangePassword(token: string): Promise<boolean> {
   });
 }
 
-/** Deletes every session of an account except one (a password change keeps the one that made it). */
+/**
+ * Deletes every session of an account except one (a password change keeps the one that made it).
+ * Returns how many of those were still live: a record already ended (by a later sign-in, idle or
+ * expired) is deleted too, but it was not signed out by this change, so it is not counted
+ * (T47-OWASP 1.2: the ledger said "1 other session(s) ended" for one a sign-in had ended).
+ */
 export async function revokeOtherSessionsForUser(
   userId: string,
   keepToken: string,
 ): Promise<number> {
   await ensureHomeDir();
   const keep = fingerprintToken(keepToken);
+  const now = Date.now();
   return withFileLock(sessionsFilePath(), async () => {
     const file = await readSessionsFile();
-    const before = file.sessions.length;
-    file.sessions = file.sessions.filter((s) => s.userId !== userId || s.token === keep);
-    if (file.sessions.length !== before) {
-      await writeGovernanceJson(sessionsFilePath(), file);
+    const removed = file.sessions.filter((s) => s.userId === userId && s.token !== keep);
+    if (removed.length === 0) {
+      return 0;
     }
-    return before - file.sessions.length;
+    file.sessions = file.sessions.filter((s) => s.userId !== userId || s.token === keep);
+    await writeGovernanceJson(sessionsFilePath(), file);
+    return removed.filter((s) => !endReason(s, now)).length;
   });
 }
 

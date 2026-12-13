@@ -6,6 +6,11 @@
 // and until now signing out meant going to the Governance page. This chip reads `whoami` once
 // when shown and again whenever the browser signs in or out, and signs out with the same client
 // call the Governance page makes, which announces the change so the Chat page reconnects.
+//
+// While it shows an account it also reads `whoami` again once a minute (T47-OWASP 3.6 on the VPS,
+// 2026-12-13): a session that ends by itself, after the idle limit or 12 hours, announces nothing,
+// and the chip went on naming an account that was no longer signed in. A read is not activity
+// (SM-7), so this check never keeps a session alive.
 import { consume } from "@lit/context";
 import { html, nothing } from "lit";
 import { state } from "lit/decorators.js";
@@ -22,6 +27,9 @@ import type { GovernanceIdentity } from "./api.ts";
 // `governance-page.ts` does at module load (found live, 2026-12-09: the chip showed raw keys).
 i18n.registerLocaleStrings("en", enGovernance);
 
+/** How often the chip checks that the account it shows is still signed in. */
+export const CHAT_ACCOUNT_RECHECK_MS = 60_000;
+
 export class GovernanceChatAccountChip extends OpenClawLightDomElement {
   @consume({ context: applicationContext, subscribe: true })
   private context?: ApplicationContext;
@@ -29,6 +37,7 @@ export class GovernanceChatAccountChip extends OpenClawLightDomElement {
   @state() private identity: GovernanceIdentity | null = null;
   @state() private busy = false;
   private stopWatch?: () => void;
+  private recheck?: ReturnType<typeof setInterval>;
 
   private api() {
     return governanceApiFor(this.context!, () => undefined);
@@ -49,11 +58,18 @@ export class GovernanceChatAccountChip extends OpenClawLightDomElement {
     super.connectedCallback();
     void this.load();
     this.stopWatch = onGovernanceSessionChanged(() => void this.load());
+    this.recheck = setInterval(() => {
+      if (this.identity && !document.hidden) {
+        void this.load();
+      }
+    }, CHAT_ACCOUNT_RECHECK_MS);
   }
 
   override disconnectedCallback(): void {
     this.stopWatch?.();
     this.stopWatch = undefined;
+    clearInterval(this.recheck);
+    this.recheck = undefined;
     super.disconnectedCallback();
   }
 

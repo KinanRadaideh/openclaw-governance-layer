@@ -73,6 +73,8 @@ type SidebarAgentMenuParams = {
   filter: string;
   pinnedAgentIds: readonly string[];
   connected: boolean;
+  /** "New agent" opens Ask OpenClaw: false when the Gateway does not offer it. */
+  canCreateAgent: boolean;
   agentUnreadCount: (agentId: string) => number;
   agentApprovalCount: (agentId: string) => number;
   onFilterChange: (next: string) => void;
@@ -355,10 +357,12 @@ export function renderSidebarAgentMenu(params: SidebarAgentMenuParams) {
                 : nothing}
             `
           : nothing}
-        <wa-dropdown-item class="sidebar-customize-menu__item" value="command:new-agent">
-          <span slot="icon" class="nav-item__icon" aria-hidden="true">${icons.users}</span>
-          <span class="sidebar-customize-menu__text">${t("custodian.newAgent")}</span>
-        </wa-dropdown-item>
+        ${params.canCreateAgent
+          ? html`<wa-dropdown-item class="sidebar-customize-menu__item" value="command:new-agent">
+              <span slot="icon" class="nav-item__icon" aria-hidden="true">${icons.users}</span>
+              <span class="sidebar-customize-menu__text">${t("custodian.newAgent")}</span>
+            </wa-dropdown-item>`
+          : nothing}
         <div class="sidebar-customize-menu__separator" role="separator"></div>
         <wa-dropdown-item
           class="sidebar-customize-menu__item"

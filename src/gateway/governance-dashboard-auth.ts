@@ -260,7 +260,13 @@ function watchRefusal(res: ServerResponse): () => { status: number; message: str
     } catch {
       // Not JSON: the status says enough.
     }
-    if (type === "reauth_required" || type === "password_change_required") {
+    // A wrong password at the re-check or the own change is already recorded as a failed sign-in
+    // (and counts toward the lockout); a second "not permitted" record misnamed it (OWASP 1.7).
+    if (
+      type === "reauth_required" ||
+      type === "password_change_required" ||
+      type === "reauth_failed"
+    ) {
       return undefined;
     }
     return { status, message };

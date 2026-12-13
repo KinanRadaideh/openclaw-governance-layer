@@ -9,7 +9,9 @@
 //   - a User: the agents assigned to them;
 //   - an Administrator or Root: every agent registered in their organisation.
 //
-// Ask OpenClaw (the setup assistant) is for Root and Administrators only.
+// Ask OpenClaw (the setup assistant) is turned off for every account, Root included (Mohammad,
+// 2026-12-13; before, it was for Root and Administrators). Its conversation is refused, and a
+// browser is not told the Gateway offers it, so the Control UI shows no way in.
 //
 // **Conversations are private to the account** (same day, Mohammad). Two accounts allowed the
 // same agent must not read each other's chats, Root and Administrators included, which is the
@@ -49,6 +51,10 @@ import {
   noteChatAccountRun,
   noteChatCancel,
 } from "../governance/chat-account-runs.js";
+import {
+  chatAttachmentBytes,
+  chatAttachmentTypeRefusal,
+} from "../governance/chat-attachment-types.js";
 import { redactChatHistoryResult } from "../governance/chat-reply-redaction.js";
 import { lockedPromptLedgerTarget, lockedPromptRefusal } from "../governance/lockdown-wording.js";
 import { isUnconfiguredTestRun } from "../governance/paths.js";
@@ -71,7 +77,6 @@ import {
 } from "../governance/session-tokens.js";
 import { normalizeAgentId } from "../routing/session-key.js";
 import { parseAgentSessionKey } from "../sessions/session-key-utils.js";
-import { SYSTEM_AGENT_ID } from "../system-agent/agent-id.js";
 
 /** The browser clients this applies to: the Control UI and its chat views. */
 const GOVERNED_CLIENT_IDS = new Set<string>([
@@ -83,6 +88,21 @@ const GOVERNED_CLIENT_IDS = new Set<string>([
 
 /** Ask OpenClaw's conversation. Its setup steps are operator configuration and are not gated. */
 const SYSTEM_AGENT_METHODS = new Set(["openclaw.chat", "openclaw.chat.history"]);
+
+export const ASK_OPENCLAW_OFF = "Ask OpenClaw is turned off for every account, Root included.";
+
+/**
+ * The methods a browser connection is told the Gateway offers: on a governed installation,
+ * without Ask OpenClaw's conversation, which is turned off for every account.
+ */
+export function advertisedGatewayMethods(
+  client: { id?: string | null } | undefined | null,
+  methods: string[],
+): string[] {
+  return isGovernedChatClient(client) && !isUnconfiguredTestRun()
+    ? methods.filter((method) => !SYSTEM_AGENT_METHODS.has(method))
+    : methods;
+}
 
 /** Methods that talk to an agent, read a conversation, or act on an agent's sessions. */
 const AGENT_METHOD_PREFIXES = ["chat.", "sessions.", "session.", "talk."];
@@ -199,22 +219,12 @@ export function attachmentFacts(params: unknown): ChatAttachmentFact[] {
   }
   const facts: ChatAttachmentFact[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") {
+    const decoded = chatAttachmentBytes(item);
+    if (!decoded) {
       continue;
     }
-    const file = item as { content?: unknown; fileName?: unknown; mimeType?: unknown };
-    let bytes: Buffer | undefined;
-    let mimeFromUrl: string | undefined;
-    if (typeof file.content === "string") {
-      const dataUrl = /^data:([^;,]*)(?:;[^,]*)?,/.exec(file.content);
-      mimeFromUrl = dataUrl?.[1] || undefined;
-      bytes = Buffer.from(dataUrl ? file.content.slice(dataUrl[0].length) : file.content, "base64");
-    } else if (ArrayBuffer.isView(file.content)) {
-      bytes = Buffer.from(file.content.buffer, file.content.byteOffset, file.content.byteLength);
-    }
-    if (!bytes) {
-      continue;
-    }
+    const { bytes, mimeFromUrl } = decoded;
+    const file = item as { fileName?: unknown; mimeType?: unknown };
     facts.push({
       declaredName:
         typeof file.fileName === "string" && file.fileName.trim()
@@ -448,8 +458,9 @@ export async function resolveGovernedChatAccount(
 
 /**
  * Whether a live event about `sessionKeys` may go to this connection. A Chat connection gets
- * events only for its account's own conversations (and, for Root and Administrators, Ask
- * OpenClaw's); a Chat connection with nobody signed in gets none. Other clients are unchanged.
+ * events only for its account's own conversations (none of Ask OpenClaw's, which is turned off
+ * for every account since 2026-12-13); a Chat connection with nobody signed in gets none. Other
+ * clients are unchanged.
  */
 export function canReceiveGovernedChatEvent(
   client: GovernedChatClient,
@@ -462,12 +473,7 @@ export function canReceiveGovernedChatEvent(
   if (!account) {
     return false;
   }
-  return sessionKeys.every(
-    (key) =>
-      ownsSessionKey(key, account.segment) ||
-      (roleAtLeast(account.role, "administrator") &&
-        parseAgentSessionKey(key)?.agentId === SYSTEM_AGENT_ID),
-  );
+  return sessionKeys.every((key) => ownsSessionKey(key, account.segment));
 }
 
 /** A turn's run id: the request's idempotency key, on the methods that start a turn. */
@@ -680,13 +686,7 @@ export async function governChatRequest(input: {
   // on the next request.
   client.governanceChatAccount = { segment, role: session.role };
   if (systemAgent) {
-    return roleAtLeast(session.role, "administrator")
-      ? undefined
-      : {
-          error: refusal(
-            `Ask OpenClaw is for Root and Administrators. You are signed in to Governance as ${session.username} (${session.role}).`,
-          ),
-        };
+    return { error: refusal(ASK_OPENCLAW_OFF) };
   }
   const cfg = input.getConfig();
   const allowed = await agentsAllowedFor(session);
@@ -743,6 +743,24 @@ export async function governChatRequest(input: {
     // With no conversation named, the host would run the turn in the agent's shared main
     // conversation, which belongs to nobody here.
     return refuseAccess(session, method, notYourConversation(session));
+  }
+  // A file the governance page's own upload would refuse is refused here too (FM-3; T47-OWASP
+  // 5.1, 2026-12-13: a Windows program attached on the Chat page reached the agent's inbox).
+  const badFile = turn ? chatAttachmentTypeRefusal(params) : undefined;
+  if (badFile) {
+    await auditRefusedRequest({
+      kind: "validation",
+      request: `chat ${method}`,
+      status: 415,
+      detail: badFile,
+      actor: {
+        name: session.username,
+        role: session.role,
+        userId: session.userId,
+        ...(session.groupId ? { groupId: session.groupId } : {}),
+      },
+    });
+    return { error: errorShape(ErrorCodes.INVALID_REQUEST, badFile) };
   }
   if (turn && token) {
     // Sending a message is the person acting (SM-7); reading history is not.

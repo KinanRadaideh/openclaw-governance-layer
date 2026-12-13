@@ -50,6 +50,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "",
         onExit: vi.fn(),
         onRetryConnect: vi.fn(),
@@ -82,6 +83,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "",
         onExit: vi.fn(),
         onRetryConnect: vi.fn(),
@@ -101,6 +103,63 @@ describe("settings sidebar search", () => {
     expect(onNavigate).toHaveBeenCalledWith("custodian");
   });
 
+  // Mohammad, 2026-12-13: Ask OpenClaw is turned off on a governed installation, whose Gateway
+  // then does not offer it; the entry would only lead to a refusal.
+  it("leaves Ask OpenClaw out, in the list and in search, when the Gateway does not offer it", () => {
+    for (const searchQuery of ["", "ask"]) {
+      render(
+        renderSettingsSidebar({
+          basePath: "",
+          activeRouteId: "appearance",
+          offline: false,
+          lastError: null,
+          gatewayVersion: "",
+          updateAvailable: null,
+          updateRunning: false,
+          onUpdate: vi.fn(),
+          ...inactiveRefresh,
+          askOpenClawOffered: false,
+          searchQuery,
+          onExit: vi.fn(),
+          onRetryConnect: vi.fn(),
+          onNavigate: vi.fn(),
+          onSearchQueryChange: vi.fn(),
+          preloadTimers: new Map(),
+          saveIndicator: saveIndicator(),
+        }),
+        container,
+      );
+      expect(container.querySelector('.settings-sidebar__item[href="/custodian"]')).toBeNull();
+      expect(container.textContent).not.toContain("Ask OpenClaw");
+    }
+    // The rest of the list is unchanged.
+    render(
+      renderSettingsSidebar({
+        basePath: "",
+        activeRouteId: "appearance",
+        offline: false,
+        lastError: null,
+        gatewayVersion: "",
+        updateAvailable: null,
+        updateRunning: false,
+        onUpdate: vi.fn(),
+        ...inactiveRefresh,
+        askOpenClawOffered: false,
+        searchQuery: "",
+        onExit: vi.fn(),
+        onRetryConnect: vi.fn(),
+        onNavigate: vi.fn(),
+        onSearchQueryChange: vi.fn(),
+        preloadTimers: new Map(),
+        saveIndicator: saveIndicator(),
+      }),
+      container,
+    );
+    expect(
+      container.querySelector('.settings-sidebar__item[href="/settings/appearance"]'),
+    ).not.toBeNull();
+  });
+
   it("does not match the middle of a word for a short query", () => {
     render(
       renderSettingsSidebar({
@@ -113,6 +172,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "cp",
         searchBlockMatches: [
           {
@@ -152,6 +212,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "mcp",
         searchBlockMatches: [
           {
@@ -208,6 +269,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "infrastructure",
         searchBlockMatches: [
           {
@@ -257,6 +319,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "agent defaults",
         onExit: vi.fn(),
         onRetryConnect: vi.fn(),
@@ -289,6 +352,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "backend",
         searchBlockMatches: [
           {
@@ -335,6 +399,7 @@ describe("settings sidebar search", () => {
           updateRunning: false,
           onUpdate: vi.fn(),
           ...inactiveRefresh,
+          askOpenClawOffered: true,
           searchQuery,
           onExit: vi.fn(),
           onRetryConnect: vi.fn(),
@@ -417,6 +482,7 @@ describe("settings sidebar search", () => {
         updateRunning: false,
         onUpdate: vi.fn(),
         ...inactiveRefresh,
+        askOpenClawOffered: true,
         searchQuery: "",
         onExit: vi.fn(),
         onRetryConnect: vi.fn(),
@@ -456,6 +522,7 @@ describe("settings sidebar search", () => {
         onUpdate,
         refreshRequired: true,
         onRefresh,
+        askOpenClawOffered: true,
         searchQuery: "",
         onExit: vi.fn(),
         onRetryConnect: vi.fn(),
@@ -505,6 +572,7 @@ describe("settings sidebar search", () => {
           updateRunning: false,
           onUpdate: vi.fn(),
           ...inactiveRefresh,
+          askOpenClawOffered: true,
           searchQuery: "",
           onExit: vi.fn(),
           onRetryConnect,

@@ -1,8 +1,9 @@
 // OWASP SCP AM-33 (2026-12-09): a critical request refused for re-authentication asks for the
-// password once, sends it, and retries once; anything else passes straight through.
+// password, sends it, and retries once; a wrong password asks again with the reason (2026-12-13);
+// anything else passes straight through.
 import { describe, expect, it, vi } from "vitest";
 import { GovernanceApiError } from "./api.errors.ts";
-import { withReauthentication, withSecondFactor } from "./reauth-prompt.ts";
+import { promptForPassword, withReauthentication, withSecondFactor } from "./reauth-prompt.ts";
 
 function reauthRequired(): GovernanceApiError {
   const err = new GovernanceApiError("Enter your password again to confirm this change.", 403);
@@ -49,6 +50,60 @@ describe("withReauthentication", () => {
       ),
     ).rejects.toBe(wrong);
     expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("a wrong password asks again with the server's message, then the right one carries on", async () => {
+    // OWASP row 1.7 on the VPS (2026-12-13): the dialog closed on a wrong password and the page
+    // jumped to its top; now the dialog asks again and says why.
+    const wrong = new GovernanceApiError("Your password is incorrect.", 403);
+    wrong.errorType = "reauth_failed";
+    const attempt = vi.fn().mockRejectedValueOnce(reauthRequired()).mockResolvedValueOnce("done");
+    const reauth = vi.fn().mockRejectedValueOnce(wrong).mockResolvedValueOnce({ ok: true });
+    const prompt = vi.fn().mockResolvedValueOnce("bad").mockResolvedValueOnce("good");
+    await expect(withReauthentication(attempt, reauth, prompt)).resolves.toBe("done");
+    expect(prompt).toHaveBeenNthCalledWith(1, undefined);
+    expect(prompt).toHaveBeenNthCalledWith(2, "Your password is incorrect.");
+    expect(reauth).toHaveBeenNthCalledWith(2, "good");
+    expect(attempt).toHaveBeenCalledTimes(2);
+  });
+
+  it("a cancel after a wrong password rethrows the original refusal", async () => {
+    const refusal = reauthRequired();
+    const wrong = new GovernanceApiError("Your password is incorrect.", 403);
+    wrong.errorType = "reauth_failed";
+    const prompt = vi.fn().mockResolvedValueOnce("bad").mockResolvedValueOnce(null);
+    await expect(
+      withReauthentication(
+        () => Promise.reject(refusal),
+        () => Promise.reject(wrong),
+        prompt,
+      ),
+    ).rejects.toBe(refusal);
+  });
+
+  it("the lockout ends the asking", async () => {
+    const wrong = new GovernanceApiError("Your password is incorrect.", 403);
+    wrong.errorType = "reauth_failed";
+    const locked = new GovernanceApiError("Too many failed login attempts.", 429);
+    const reauth = vi.fn().mockRejectedValueOnce(wrong).mockRejectedValueOnce(locked);
+    const prompt = vi.fn().mockResolvedValue("bad");
+    await expect(
+      withReauthentication(() => Promise.reject(reauthRequired()), reauth, prompt),
+    ).rejects.toBe(locked);
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("promptForPassword", () => {
+  it("shows the previous answer's error inside the dialog", async () => {
+    const asked = promptForPassword(document, "Your password is incorrect.");
+    const dialog = document.querySelector(".governance-reauth-dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog!.querySelector("[role=alert]")?.textContent).toBe("Your password is incorrect.");
+    const cancel = dialog!.querySelector<HTMLButtonElement>("button.btn:not(.primary)");
+    expect(cancel).not.toBeNull();
+    cancel!.click();
+    await expect(asked).resolves.toBeNull();
   });
 });
 

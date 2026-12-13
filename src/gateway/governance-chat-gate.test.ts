@@ -1,7 +1,8 @@
 // OpenClaw's Chat page answers to the governance account signed in (2026-12-01, Mohammad's
 // rule): nobody signed in, no agent and "sign in first"; a Viewer, none; a User, their own;
-// an Administrator or Root, every agent in the organisation. Ask OpenClaw is Root and
-// Administrators only. Conversations are private to each account, Administrators included.
+// an Administrator or Root, every agent in the organisation. Ask OpenClaw is turned off for
+// every account, Root included (2026-12-13). Conversations are private to each account,
+// Administrators included.
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,6 +28,8 @@ import type { GovernanceRole } from "../governance/roles.js";
 import { issueSession, revokeSession } from "../governance/session-tokens.js";
 import { seedGroupWithAgents } from "../governance/test-group.js";
 import {
+  advertisedGatewayMethods,
+  ASK_OPENCLAW_OFF,
   attachmentFacts,
   canReceiveGovernedChatEvent,
   chatTurnScopes,
@@ -273,8 +276,8 @@ describe("a User", () => {
 
   it("may not use Ask OpenClaw", async () => {
     const token = await signedIn("user", ["agent-a"]);
-    expect(errorMessage(await gate("openclaw.chat", { message: "hi" }, browser(token)))).toContain(
-      "Ask OpenClaw is for Root and Administrators",
+    expect(errorMessage(await gate("openclaw.chat", { message: "hi" }, browser(token)))).toBe(
+      ASK_OPENCLAW_OFF,
     );
   });
 });
@@ -520,11 +523,16 @@ describe("live events on the Chat page", () => {
     expect(canReceiveGovernedChatEvent(client, ["agent:openclaw:main"])).toBe(false);
   });
 
-  it("carry Ask OpenClaw's conversation to Root and Administrators", async () => {
-    const client = browser(await signedIn("administrator"));
-    await gate("agents.list", {}, client);
-    expect(canReceiveGovernedChatEvent(client, ["agent:openclaw:main"])).toBe(true);
-    expect(canReceiveGovernedChatEvent(client, [own("agent-a", "usertest")])).toBe(false);
+  it("carry Ask OpenClaw's conversation to nobody, Root and Administrators included", async () => {
+    for (const [role, account] of [
+      ["administrator", "admin1"],
+      ["root", "root"],
+    ] as const) {
+      const client = browser(await signedIn(role));
+      await gate("agents.list", {}, client);
+      expect(canReceiveGovernedChatEvent(client, ["agent:openclaw:main"])).toBe(false);
+      expect(canReceiveGovernedChatEvent(client, [own("agent-a", account)])).toBe(true);
+    }
   });
 
   it("are unchanged for other clients", () => {
@@ -561,11 +569,10 @@ describe("a Viewer", () => {
 });
 
 describe("an Administrator", () => {
-  it("talks to every agent registered in the organisation, and uses Ask OpenClaw", async () => {
+  it("talks to every agent registered in the organisation", async () => {
     const token = await signedIn("administrator");
     expect(await gate("chat.send", send(own("agent-a", "admin1")), browser(token))).toBeUndefined();
     expect(await gate("chat.send", send(own("agent-b", "admin1")), browser(token))).toBeUndefined();
-    expect(await gate("openclaw.chat", { message: "hi" }, browser(token))).toBeUndefined();
   });
 
   it("is refused an agent not registered in the organisation", async () => {
@@ -581,6 +588,64 @@ describe("an Administrator", () => {
     expect(
       errorMessage(await gate("chat.history", { sessionKey: "main" }, browser(token))),
     ).toContain('cannot talk to agent "main"');
+  });
+});
+
+// Mohammad, 2026-12-13: Ask OpenClaw is turned off for every account. Before, Root and
+// Administrators were let through.
+describe("Ask OpenClaw is turned off", () => {
+  it("is refused for every tier, Root and Administrators included, with no ledger entry", async () => {
+    for (const role of ["root", "administrator", "user", "viewer"] as const) {
+      const token = await signedIn(role, role === "user" ? ["agent-a"] : []);
+      for (const method of ["openclaw.chat", "openclaw.chat.history"]) {
+        expect(errorMessage(await gate(method, { message: "hi" }, browser(token)))).toBe(
+          ASK_OPENCLAW_OFF,
+        );
+      }
+    }
+    // Recorded as the User and Viewer refusal was before: not at all.
+    const entries = await tailLedger(groupId, 50);
+    expect(entries.filter((entry) => JSON.stringify(entry).includes("openclaw.chat"))).toEqual([]);
+  });
+
+  it("is refused with nobody signed in", async () => {
+    expect(errorMessage(await gate("openclaw.chat", { message: "hi" }))).toBe(SIGN_IN_FIRST);
+  });
+
+  it("leaves Root's and an Administrator's own Chat-page conversations working", async () => {
+    for (const [role, account] of [
+      ["root", "root"],
+      ["administrator", "admin1"],
+    ] as const) {
+      const token = await signedIn(role);
+      expect(
+        await gate("chat.send", send(own("agent-a", account)), browser(token)),
+      ).toBeUndefined();
+      // Reading is let through; its only change is the secret masking (filterResult).
+      expect(
+        errorMessage(
+          await gate("chat.history", { sessionKey: own("agent-b", account) }, browser(token)),
+        ),
+      ).toBeUndefined();
+      const list = await gate("agents.list", {}, browser(token));
+      expect(filtered(list, { agents: [{ id: "agent-a" }, { id: "agent-b" }] })).toMatchObject({
+        agents: [{ id: "agent-a" }, { id: "agent-b" }],
+      });
+    }
+  });
+
+  it("is not offered to a browser, and still offered to other clients", () => {
+    const methods = [
+      "chat.send",
+      "openclaw.chat",
+      "openclaw.chat.history",
+      "openclaw.setup.detect",
+    ];
+    expect(advertisedGatewayMethods({ id: "openclaw-control-ui" }, methods)).toEqual([
+      "chat.send",
+      "openclaw.setup.detect",
+    ]);
+    expect(advertisedGatewayMethods({ id: "cli" }, methods)).toEqual(methods);
   });
 });
 
@@ -782,6 +847,8 @@ describe("the model is the agent's own", () => {
 
 // Talk records the files a prompt carried and who cancelled it; so does the Chat page (T47 6k).
 describe("files and Stop on the Chat page", () => {
+  const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
   it("notes each file's name, type, size and fingerprint with the message, never its content", async () => {
     const client = browser(await signedIn("user", ["agent-a"]));
     await governChatRequest({
@@ -794,7 +861,9 @@ describe("files and Stop on the Chat page", () => {
             mimeType: "text/plain",
             content: Buffer.from("hello").toString("base64"),
           },
-          { content: `data:image/png;base64,${Buffer.from([1, 2, 3]).toString("base64")}` },
+          // A real PNG signature: since T47-OWASP 5.1 (2026-12-13) the gate judges a file's bytes,
+          // and three arbitrary bytes are refused as unrecognised binary.
+          { content: `data:image/png;base64,${PNG_BYTES.toString("base64")}` },
         ],
       },
       client,
@@ -812,10 +881,8 @@ describe("files and Stop on the Chat page", () => {
       {
         declaredName: "unnamed",
         mimeType: "image/png",
-        bytes: 3,
-        sha256: createHash("sha256")
-          .update(Buffer.from([1, 2, 3]))
-          .digest("hex"),
+        bytes: PNG_BYTES.length,
+        sha256: createHash("sha256").update(PNG_BYTES).digest("hex"),
       },
     ]);
     expect(attachmentFacts({ message: "no files" })).toEqual([]);

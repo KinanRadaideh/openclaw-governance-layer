@@ -1058,7 +1058,10 @@ class GovernancePage extends OpenClawLightDomElement {
     return renderAccountSecurity(
       forced,
       () => this.api(),
-      () => void this.refreshIdentity(),
+      // The forced page reloads the identity to give the whole page back. An ordinary change
+      // refreshes quietly: the full reload showed "Loading" in place of the page, which rebuilt
+      // the password panel and lost its "Password changed." message (OWASP row 1.2).
+      forced ? () => void this.refreshIdentity() : () => void this.refreshData(),
       notice,
       forced ? () => this.endSession() : undefined,
     );

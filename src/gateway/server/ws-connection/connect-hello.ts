@@ -19,6 +19,7 @@ import {
   listControlUiPluginTabs,
   listControlUiPluginWidgetKinds,
 } from "../../control-ui-plugin-tabs.js";
+import { advertisedGatewayMethods } from "../../governance-chat-gate.js";
 import { ADMIN_SCOPE } from "../../method-scopes.js";
 import { scheduleNodeConnectionNotification } from "../../node-connection-notifications.js";
 import { MAX_BUFFERED_BYTES, MAX_PAYLOAD_BYTES, TICK_INTERVAL_MS } from "../../server-constants.js";
@@ -102,7 +103,7 @@ export async function sendGatewayHello(
       connId,
     },
     features: {
-      methods: gatewayMethods,
+      methods: advertisedGatewayMethods(connectParams.client, gatewayMethods),
       events,
       capabilities: [
         GATEWAY_SERVER_CAPS.BOARD_WIDGET_PUT_CANVAS_DOC,

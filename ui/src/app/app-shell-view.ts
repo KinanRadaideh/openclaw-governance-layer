@@ -247,6 +247,7 @@ export function renderApplicationShell(host: ShellViewHost) {
         onRefresh: () => host.refreshControlUi(),
         searchQuery: host.settingsSearchQuery,
         searchBlockMatches: settingsSearchBlocks,
+        askOpenClawOffered: isGatewayMethodAdvertised(gatewaySnapshot, "openclaw.chat") !== false,
         onExit: () => host.exitSettings(),
         onRetryConnect: () => context.gateway.connect(),
         onNavigate: (routeId, options) => host.navigate(routeId, options),

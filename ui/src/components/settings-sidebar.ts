@@ -44,6 +44,8 @@ type SettingsSidebarProps = {
   onRefresh: () => void;
   searchQuery: string;
   searchBlockMatches?: readonly SettingsSearchBlock[];
+  /** False when the Gateway says it does not offer Ask OpenClaw (a governed installation). */
+  askOpenClawOffered: boolean;
   onExit: () => void;
   onRetryConnect: () => void;
   onNavigate: (routeId: RouteId, options?: ApplicationNavigationOptions) => void;
@@ -76,12 +78,14 @@ function isRedundantRouteBlock(routeId: RouteId, block: SettingsSearchBlock): bo
 function filterSettingsNavigationGroups(
   searchQuery: string,
   blockMatches: readonly SettingsSearchBlock[],
+  askOpenClawOffered: boolean,
 ): readonly SettingsNavigationGroupView[] {
+  const listed = (routeId: RouteId) => askOpenClawOffered || routeId !== "custodian";
   const query = normalizeLowercaseStringOrEmpty(searchQuery);
   if (!query) {
     return SETTINGS_NAVIGATION_GROUPS.map((group) => ({
       labelKey: group.labelKey,
-      items: group.routes.map((routeId) => ({ routeId, blocks: [] })),
+      items: group.routes.filter(listed).map((routeId) => ({ routeId, blocks: [] })),
     }));
   }
   const sidebarRoutes = SETTINGS_NAVIGATION_GROUPS.flatMap((group) => group.routes);
@@ -91,7 +95,7 @@ function filterSettingsNavigationGroups(
       ...SETTINGS_SEARCHABLE_SUBPAGE_ROUTES,
       ...blockMatches.map((block) => block.routeId),
     ]),
-  ];
+  ].filter(listed);
   const directRoutes = searchableRoutes.filter((routeId) =>
     [
       settingsNavigationLabelForRoute(routeId),
@@ -106,7 +110,7 @@ function filterSettingsNavigationGroups(
       return [];
     }
     return group.routes.filter((routeId) => {
-      if (includedRoutes.has(routeId)) {
+      if (!listed(routeId) || includedRoutes.has(routeId)) {
         return false;
       }
       includedRoutes.add(routeId);
@@ -227,6 +231,7 @@ export function renderSettingsSidebar(props: SettingsSidebarProps) {
   const navigationGroups = filterSettingsNavigationGroups(
     props.searchQuery,
     props.searchBlockMatches ?? [],
+    props.askOpenClawOffered,
   );
   return html`
     <aside class="settings-sidebar">

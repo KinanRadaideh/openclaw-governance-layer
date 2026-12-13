@@ -48,3 +48,5 @@ export const REAUTH_REQUIRED_TYPE = "reauth_required";
 export const PASSWORD_CHANGE_REQUIRED_TYPE = "password_change_required";
 /** The error `type` a sign-in answers when the second factor is needed. */
 export const MFA_REQUIRED_TYPE = "mfa_required";
+/** The password given to "Confirm with your password" was wrong: ask again in the dialog. */
+export const REAUTH_FAILED_TYPE = "reauth_failed";

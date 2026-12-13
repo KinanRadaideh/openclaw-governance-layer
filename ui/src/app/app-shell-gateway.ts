@@ -11,6 +11,12 @@ import {
 } from "../components/panel-toggle-contract.ts";
 import { i18n, isSupportedLocale } from "../i18n/index.ts";
 import { onGovernanceSessionChanged } from "../lib/governance-session-signal.ts";
+import {
+  buildAgentMainSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveUiConfiguredMainKey,
+} from "../lib/sessions/session-key.ts";
 import type { ShellRouteState } from "./app-host-route-state.ts";
 import type { ApplicationContext } from "./context.ts";
 import {
@@ -261,7 +267,37 @@ export class ShellGatewayOwner {
       !nextIds.has(activeAgentId)
     ) {
       context.agentSelection.set(next.defaultId);
+      this.followSelectionOffRemovedAgent(activeAgentId, next);
     }
+  }
+
+  /**
+   * The picker has just moved off an agent the roster no longer offers. If a chat page is open on
+   * that agent's conversation, open the new agent's too, so the picker never names one agent while
+   * the page sends to another (T47-OWASP finding AE, 2026-12-13: after Root assigned test1 to an
+   * account that had no agents, its next sign-in moved the picker to test1 while `/chat/main`
+   * stayed open, and "hi" went to main and was refused). Any other page is left where it is.
+   */
+  private followSelectionOffRemovedAgent(
+    removedAgentId: string,
+    roster: { defaultId: string; mainKey?: string | null },
+  ): void {
+    const routeId = this.host.routeState.routeId;
+    if (!routeId || !isSessionRouteId(routeId)) {
+      return;
+    }
+    const openAgentId = parseAgentSessionKey(this.host.activeSessionKey)?.agentId;
+    if (!openAgentId || normalizeAgentId(openAgentId) !== normalizeAgentId(removedAgentId)) {
+      return;
+    }
+    const sessionKey = buildAgentMainSessionKey({
+      agentId: roster.defaultId,
+      mainKey: resolveUiConfiguredMainKey({
+        agentsList: roster,
+        hello: this.host.context?.gateway.snapshot.hello,
+      }),
+    });
+    this.host.selectChatSession(sessionKey, roster.defaultId);
   }
 
   synchronizeGateway(snapshot: ApplicationContext["gateway"]["snapshot"]): void {

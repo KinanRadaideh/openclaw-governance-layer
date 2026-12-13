@@ -85,6 +85,27 @@
   gap: var(--space-8, 2rem);
 }
 
+/* The password and two-factor panels are one child of the body above, so its
+   gap only spaces them from their neighbours: give the two sections inside the
+   same gap. The two-factor element is a section wrapper and must be a block. */
+.governance-page__body > openclaw-governance-account-security {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8, 2rem);
+}
+
+openclaw-governance-mfa {
+  display: block;
+}
+
+/* "Your password is incorrect." inside the re-check dialog, which asks again (OWASP row 1.7). */
+.governance-reauth-dialog__error {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
 /* ------------------------------------------------------------------ */
 /* Control clusters inside a stacked row                               */
 /* ------------------------------------------------------------------ */

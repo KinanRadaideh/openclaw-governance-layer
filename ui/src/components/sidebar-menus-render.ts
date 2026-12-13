@@ -171,6 +171,10 @@ export function renderSidebarAgentMenuForController(controller: SidebarMenusCont
     filter: controller.agentMenuFilter,
     pinnedAgentIds: host.pinnedAgentIds,
     connected: host.connected,
+    canCreateAgent:
+      !host.sessionDataContext ||
+      isGatewayMethodAdvertised(host.sessionDataContext.gateway.snapshot, "openclaw.chat") !==
+        false,
     agentUnreadCount: (agentId) => host.agentUnreadCount(agentId),
     agentApprovalCount: (agentId) =>
       host.sessionData.approvalBadgeSnapshot().agentCounts.get(normalizeAgentId(agentId)) ?? 0,
