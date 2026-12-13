@@ -26,8 +26,13 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  setHidden(false);
   vi.useRealTimers();
 });
+
+function setHidden(hidden: boolean): void {
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+}
 
 describe("the Chat page's Governance chip", () => {
   it("disappears within a minute once the session has ended by itself", async () => {
@@ -46,14 +51,42 @@ describe("the Chat page's Governance chip", () => {
     expect(words(chip)).toBe("");
   });
 
+  // VPS retest of 2026-12-13: the session was ended from Edge, whose window covered this one, so
+  // the page was hidden and the minute check skipped; back on the page the chip stayed until a
+  // reload.
+  it("checks again as soon as a hidden page is shown again", async () => {
+    const whoami = vi
+      .fn()
+      .mockResolvedValueOnce({ username: "SecTest", role: "user" })
+      .mockRejectedValue(new GovernanceApiError("Governance login required", 401));
+    const chip = mount(whoami);
+    await vi.waitFor(async () => {
+      await chip.updateComplete;
+      expect(words(chip)).toContain("SecTest");
+    });
+    setHidden(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS * 2);
+    expect(whoami).toHaveBeenCalledTimes(1);
+    setHidden(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(async () => {
+      await chip.updateComplete;
+      expect(whoami).toHaveBeenCalledTimes(2);
+      expect(words(chip)).toBe("");
+    });
+  });
+
   it("does not check again while nobody is shown, or after it is removed", async () => {
     const whoami = vi.fn().mockRejectedValue(new GovernanceApiError("login required", 401));
     const chip = mount(whoami);
     await vi.waitFor(() => expect(whoami).toHaveBeenCalledTimes(1));
     await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS * 3);
     expect(whoami).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("visibilitychange"));
     chip.remove();
     await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS * 3);
+    document.dispatchEvent(new Event("visibilitychange"));
     expect(whoami).toHaveBeenCalledTimes(1);
   });
 });

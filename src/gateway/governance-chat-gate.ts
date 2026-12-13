@@ -493,6 +493,7 @@ async function refuseAccess(
   session: GovernanceSession,
   method: string,
   message: string,
+  details?: { reason: string },
 ): Promise<ChatGateOutcome> {
   await auditRefusedRequest({
     kind: "access",
@@ -505,8 +506,17 @@ async function refuseAccess(
       ...(session.groupId ? { groupId: session.groupId } : {}),
     },
   });
-  return { error: refusal(message) };
+  return {
+    error: details ? errorShape(ErrorCodes.FORBIDDEN, message, { details }) : refusal(message),
+  };
 }
+
+/**
+ * `details.reason` of a refusal of an agent the account may not talk to. The Control UI reads its
+ * agent list again on it, so the picker and the open chat move off that agent (T47-OWASP findings
+ * AE and AH, 2026-12-13). Mirrored in `ui/src/lib/governance-agent-signal.ts`.
+ */
+export const AGENT_NOT_ASSIGNED_REASON = "governance-agent-not-assigned";
 
 /** A turn request's message text, noted for a run stopped before its turn (T47 finding W). */
 function messageOf(params: unknown): string | undefined {
@@ -731,7 +741,9 @@ export async function governChatRequest(input: {
   const named = agentsNamedBy(params, cfg);
   for (const agentId of named) {
     if (!allowed.has(agentId)) {
-      return refuseAccess(session, method, notYours(session, agentId));
+      return refuseAccess(session, method, notYours(session, agentId), {
+        reason: AGENT_NOT_ASSIGNED_REASON,
+      });
     }
   }
   const keys = sessionKeysNamedBy(params);

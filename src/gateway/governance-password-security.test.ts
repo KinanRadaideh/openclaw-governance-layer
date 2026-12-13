@@ -264,3 +264,64 @@ describe("AM-23: an expired temporary password", () => {
     expect(answer.body.error.type).toBe("temporary_password_expired");
   });
 });
+
+// Mohammad's decision of 2026-12-13, after the VPS retest: a new account signed straight in with
+// the password Root typed into the create form. That password is as much Root's choice as a
+// reset's, so it is temporary too.
+describe("AM-23 and AM-24: the password Root sets when creating an account", () => {
+  it("is temporary: the new account signs in only to choose its own", async () => {
+    const { token: rootToken } = await signIn("boss", ROOT_PW);
+    const created = await call("users", {
+      cookie: rootToken,
+      body: { username: "carol", password: "Root-Chose-This-8", role: "administrator" },
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.mustChangePassword).toBe(true);
+    const { answer, token } = await signIn("carol", "Root-Chose-This-8");
+    expect(answer.status).toBe(200);
+    expect(answer.body.mustChangePassword).toBe(true);
+    const blocked = await call("policy", { cookie: token });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.type).toBe("password_change_required");
+    const changed = await call("password/change", {
+      cookie: token,
+      body: { currentPassword: "Root-Chose-This-8", newPassword: "Lantern-Spruce-Wave-6" },
+    });
+    expect(changed.status).toBe(200);
+    expect((await call("policy", { cookie: token })).status).toBe(200);
+    const listed = await call("users", { cookie: (await signIn("boss", ROOT_PW)).token });
+    const carol = listed.body.find((u: { username: string }) => u.username === "carol");
+    expect(carol.mustChangePassword).toBeUndefined();
+  });
+
+  it("stops signing in after 24 hours, like a reset", async () => {
+    const { token: rootToken } = await signIn("boss", ROOT_PW);
+    const created = await call("users", {
+      cookie: rootToken,
+      body: { username: "carol", password: "Root-Chose-This-8", role: "administrator" },
+    });
+    const expiresAt = Date.parse(created.body.temporaryPasswordExpiresAt);
+    expect(expiresAt - Date.now()).toBeGreaterThan(23.9 * 60 * 60 * 1000);
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
+    const file = JSON.parse(await readFile(usersFilePath(), "utf8"));
+    file.users.find(
+      (u: { username: string }) => u.username === "carol",
+    ).temporaryPasswordExpiresAt = new Date(Date.now() - 1000).toISOString();
+    await writeFile(usersFilePath(), JSON.stringify(file));
+    const answer = await call("login", {
+      body: { username: "carol", password: "Root-Chose-This-8" },
+    });
+    expect(answer.status).toBe(401);
+    expect(answer.body.error.type).toBe("temporary_password_expired");
+  });
+
+  it("tells the new account nothing about a reset, since there was none", async () => {
+    const { token: rootToken } = await signIn("boss", ROOT_PW);
+    await call("users", {
+      cookie: rootToken,
+      body: { username: "carol", password: "Root-Chose-This-8", role: "administrator" },
+    });
+    const { answer } = await signIn("carol", "Root-Chose-This-8");
+    expect(JSON.stringify(answer.body)).not.toContain("passwordReset");
+  });
+});

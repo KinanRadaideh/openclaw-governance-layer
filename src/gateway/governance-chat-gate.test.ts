@@ -29,6 +29,7 @@ import { issueSession, revokeSession } from "../governance/session-tokens.js";
 import { seedGroupWithAgents } from "../governance/test-group.js";
 import {
   advertisedGatewayMethods,
+  AGENT_NOT_ASSIGNED_REASON,
   ASK_OPENCLAW_OFF,
   attachmentFacts,
   canReceiveGovernedChatEvent,
@@ -179,6 +180,17 @@ describe("a User", () => {
         await gate("sessions.patch", { key: own("agent-b"), label: "x" }, browser(token)),
       ),
     ).toContain("cannot talk to agent");
+    // Marked, so the Control UI reads its agent list again and moves off the agent (findings AE
+    // and AH, 2026-12-13); another refusal, such as somebody else's conversation, is not.
+    const refused = await gate("chat.history", { sessionKey: own("agent-b") }, browser(token));
+    expect(refused).toMatchObject({ error: { details: { reason: AGENT_NOT_ASSIGNED_REASON } } });
+    const notMine = await gate(
+      "chat.history",
+      { sessionKey: own("agent-a", "someone-else") },
+      browser(token),
+    );
+    expect(errorMessage(notMine)).toContain("not one of UserTest's");
+    expect(notMine).not.toMatchObject({ error: { details: expect.anything() } });
   });
 
   it("is listed only their own agents, with their own conversation as the main one", async () => {

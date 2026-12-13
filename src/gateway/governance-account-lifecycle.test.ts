@@ -158,6 +158,9 @@ describe("bootstrap", () => {
     const who = await call("GET", `${AUTH}whoami`, { cookie });
     expect(who.status).toBe(200);
     expect(who.body).toMatchObject({ username: "root-user", role: "root" });
+    // The first Root chooses its own password, so it is not temporary (2026-12-13: only a
+    // password somebody else chose is).
+    expect((who.body as { mustChangePassword?: boolean }).mustChangePassword).toBeUndefined();
   });
 
   // -------------------------------------------------------------------------

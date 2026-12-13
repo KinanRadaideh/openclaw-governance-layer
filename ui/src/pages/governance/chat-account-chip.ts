@@ -11,6 +11,11 @@
 // 2026-12-13): a session that ends by itself, after the idle limit or 12 hours, announces nothing,
 // and the chip went on naming an account that was no longer signed in. A read is not activity
 // (SM-7), so this check never keeps a session alive.
+//
+// The minute check skips a hidden page, and a browser counts a window covered by another as hidden.
+// So it also checks the moment the page is shown again (VPS retest of 2026-12-13: the session was
+// ended by signing in from Edge, which covered the window; on return the chip still named the
+// account until a reload).
 import { consume } from "@lit/context";
 import { html, nothing } from "lit";
 import { state } from "lit/decorators.js";
@@ -38,6 +43,11 @@ export class GovernanceChatAccountChip extends OpenClawLightDomElement {
   @state() private busy = false;
   private stopWatch?: () => void;
   private recheck?: ReturnType<typeof setInterval>;
+  private readonly onVisible = () => {
+    if (this.identity && !document.hidden) {
+      void this.load();
+    }
+  };
 
   private api() {
     return governanceApiFor(this.context!, () => undefined);
@@ -63,6 +73,7 @@ export class GovernanceChatAccountChip extends OpenClawLightDomElement {
         void this.load();
       }
     }, CHAT_ACCOUNT_RECHECK_MS);
+    document.addEventListener("visibilitychange", this.onVisible);
   }
 
   override disconnectedCallback(): void {
@@ -70,6 +81,7 @@ export class GovernanceChatAccountChip extends OpenClawLightDomElement {
     this.stopWatch = undefined;
     clearInterval(this.recheck);
     this.recheck = undefined;
+    document.removeEventListener("visibilitychange", this.onVisible);
     super.disconnectedCallback();
   }
 

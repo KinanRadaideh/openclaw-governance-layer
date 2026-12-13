@@ -40,6 +40,7 @@ import {
   CONTROL_UI_OWNER_BOOTSTRAP_OPERATOR_SCOPES,
 } from "../../../src/shared/device-bootstrap-profile.js";
 import { formatUiError } from "../lib/format-error.ts";
+import { noteGatewayRequestError } from "../lib/governance-agent-signal.ts";
 import {
   clearDeviceAuthToken,
   loadDeviceAuthToken,
@@ -639,7 +640,12 @@ export class GatewayBrowserClient {
     params?: unknown,
     options?: GatewayProtocolRequestOptions,
   ): Promise<T> {
-    return this.client.request<T>(method, params, options);
+    // A governance refusal of an agent the account may not use tells the app to read its agent
+    // list again (findings AE and AH, 2026-12-13); every error is still the caller's to handle.
+    return this.client.request<T>(method, params, options).catch((error: unknown) => {
+      noteGatewayRequestError(error);
+      throw error;
+    });
   }
 
   addEventListener(listener: GatewayEventListener): () => void {

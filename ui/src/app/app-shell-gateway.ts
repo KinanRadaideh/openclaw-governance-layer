@@ -10,6 +10,7 @@ import {
   UI_COMMAND_EVENT,
 } from "../components/panel-toggle-contract.ts";
 import { i18n, isSupportedLocale } from "../i18n/index.ts";
+import { onGovernanceAgentRefused } from "../lib/governance-agent-signal.ts";
 import { onGovernanceSessionChanged } from "../lib/governance-session-signal.ts";
 import {
   buildAgentMainSessionKey,
@@ -98,6 +99,7 @@ export class ShellGatewayOwner {
   // change opened is up (T47 6k.3, 2026-12-02). `undefined` means no change is waiting.
   private clientBeforeSignInChange: GatewayBrowserClient | null | undefined;
   private stopSignInWatch: (() => void) | null = null;
+  private stopAgentRefusalWatch: (() => void) | null = null;
 
   constructor(private readonly host: ShellGatewayHost) {}
 
@@ -301,6 +303,11 @@ export class ShellGatewayOwner {
   }
 
   synchronizeGateway(snapshot: ApplicationContext["gateway"]["snapshot"]): void {
+    // The Gateway refused an agent this governance account may not use: read the agent list
+    // again, which moves the picker and the open chat off it (findings AE and AH, 2026-12-13).
+    this.stopAgentRefusalWatch ??= onGovernanceAgentRefused(() =>
+      this.scheduleAgentRosterRefresh(),
+    );
     this.stopSignInWatch ??= onGovernanceSessionChanged(() => {
       this.clientBeforeSignInChange = this.host.context?.gateway.snapshot.client ?? null;
     });
@@ -407,6 +414,8 @@ export class ShellGatewayOwner {
   dispose(): void {
     this.stopSignInWatch?.();
     this.stopSignInWatch = null;
+    this.stopAgentRefusalWatch?.();
+    this.stopAgentRefusalWatch = null;
     this.clientBeforeSignInChange = undefined;
     this.host.lastLocalePrefSignature = null;
     this.reset();

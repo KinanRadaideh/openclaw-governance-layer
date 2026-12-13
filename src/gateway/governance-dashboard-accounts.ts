@@ -220,6 +220,8 @@ export async function handleGovernanceAccountRoutes(
             role,
             ...(session.groupId ? { groupId: session.groupId } : {}),
             ...(managedBy ? { managedBy } : {}),
+            // Root chose it, not the person: temporary, replaced at first sign-in (AM-23, AM-24).
+            temporaryPassword: true,
           },
           auditActor(session),
         ),

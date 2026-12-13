@@ -600,7 +600,7 @@ export const enGovernance: TranslationMap = {
       // least self-evident of the set, and the only one with a further
       // control (rule editing) attached to it.
       addHint:
-        "Root manages people. An Administrator manages agents and answers for the accounts under them. A User operates the agents assigned to it — prompting, stopping, and writing their rules unless you withhold that. A Viewer only reads the audit trail, with resource details masked.",
+        "Root manages people. An Administrator manages agents and answers for the accounts under them. A User operates the agents assigned to it — prompting, stopping, and writing their rules unless you withhold that. A Viewer only reads the audit trail, with resource details masked. The password you set is temporary: the person signs in with it within 24 hours and must then choose their own.",
       addButton: "Create account",
       rootPermanent: "root (permanent, cannot be changed)",
       willAnswerTo: "will answer to {username}",

@@ -8,6 +8,10 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  GOVERNANCE_AGENT_NOT_ASSIGNED,
+  onGovernanceAgentRefused,
+} from "../lib/governance-agent-signal.ts";
+import {
   loadDeviceAuthToken as loadScopedDeviceAuthToken,
   storeDeviceAuthToken as storeScopedDeviceAuthToken,
 } from "../lib/nodes/index.ts";
@@ -892,6 +896,42 @@ describe("GatewayBrowserClient", () => {
       ok: false,
       errorCode: "CONFIG_ERROR",
     });
+  });
+
+  // T47-OWASP findings AE and AH (VPS, 2026-12-13): the Gateway refused an agent the governance
+  // account no longer had, and the page kept offering it. The refusal now says why in its
+  // details, and the client tells the app, which reads its agent list again.
+  it("tells the app when the Gateway refuses an agent the account may not use, and only then", async () => {
+    const refused = vi.fn();
+    const stop = onGovernanceAgentRefused(refused);
+    const client = new GatewayBrowserClient({
+      url: "ws://127.0.0.1:18789",
+      token: "shared-auth-token",
+    });
+    const { ws, connectFrame } = await startConnect(client);
+    ws.emitMessage({
+      type: "res",
+      id: connectFrame.id,
+      ok: true,
+      payload: { type: "hello-ok", protocol: 4, auth: { role: "operator", scopes: [] } },
+    });
+    const answer = async (error: Record<string, unknown>) => {
+      const request = client.request("chat.history", { sessionKey: "agent:test1:main" });
+      const frame = JSON.parse(ws.sent.at(-1) ?? "{}") as { id?: string };
+      ws.emitMessage({ type: "res", id: frame.id, ok: false, error });
+      await expect(request).rejects.toMatchObject({ gatewayCode: error.code });
+    };
+    await answer({
+      code: "FORBIDDEN",
+      message: 'SecTest (user) cannot talk to agent "test1".',
+      details: { reason: GOVERNANCE_AGENT_NOT_ASSIGNED },
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+    await answer({ code: "FORBIDDEN", message: "That conversation is not one of SecTest's." });
+    await answer({ code: "CONFIG_ERROR", message: "config failed", details: { reason: "other" } });
+    expect(refused).toHaveBeenCalledTimes(1);
+    stop();
+    client.stop();
   });
 
   it("reports connect phase timing without credentials or nonce values", async () => {

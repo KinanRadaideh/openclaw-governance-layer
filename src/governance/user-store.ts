@@ -60,6 +60,7 @@ import {
   type GovernanceUserRecord,
   type UsersFile,
 } from "./account-file.js";
+import { TEMPORARY_PASSWORD_TTL_MS } from "./password-lifecycle.js";
 import { assertPasswordAcceptable } from "./password-policy.js";
 import { writeGovernanceJson } from "./state-file.js";
 
@@ -196,6 +197,12 @@ export type CreateUserInput = {
   groupId?: string;
   /** The Administrator answerable for it. Required for User and Viewer, refused for the others. */
   managedBy?: string;
+  /**
+   * Somebody other than the holder chose this password (Root's create form), so it is temporary
+   * like a reset: it signs in for 24 hours, and only to choose a new one (OWASP SCP AM-23, AM-24;
+   * Mohammad's decision of 2026-12-13). Left out for the first Root, who chooses its own.
+   */
+  temporaryPassword?: boolean;
 };
 
 // `onlyAsFirstAccount` and `AccountsAlreadyExistError` lived here until M3.
@@ -341,6 +348,14 @@ export async function createUser(
       assignedAgents: normalizeAgentIds(input.assignedAgents),
       groupId: input.groupId,
       ...(needsManager && input.managedBy ? { managedBy: input.managedBy } : {}),
+      ...(input.temporaryPassword
+        ? {
+            mustChangePassword: true,
+            temporaryPasswordExpiresAt: new Date(
+              Date.now() + TEMPORARY_PASSWORD_TTL_MS,
+            ).toISOString(),
+          }
+        : {}),
     };
     file.users.push(user);
     await writeGovernanceJson(usersFilePath(), file);

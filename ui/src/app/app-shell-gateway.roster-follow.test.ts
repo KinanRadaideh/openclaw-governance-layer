@@ -4,7 +4,16 @@
 // picker moved to test1, but `/chat/main` stayed open, so "hi" went to main and was refused. When
 // the picker moves off an agent the list no longer offers, an open chat on that agent now moves
 // with it; any other page stays where it is, and a chat on another agent is left alone.
+//
+// Retest of 2026-12-13 (AE again, and AH): the list is not read again when Root takes an agent
+// away from an account with the page open, nor when an old address such as `/chat/test1` is
+// opened after a sign-in. In both the Gateway refuses the agent; that refusal now has the list
+// read again, so the same move happens.
 import { describe, expect, it, vi } from "vitest";
+import {
+  GOVERNANCE_AGENT_NOT_ASSIGNED,
+  noteGatewayRequestError,
+} from "../lib/governance-agent-signal.ts";
 import { ShellGatewayOwner } from "./app-shell-gateway.ts";
 
 function stubHost(opts: { routeId: string; activeSessionKey: string }) {
@@ -55,6 +64,33 @@ describe("the open chat follows the picker off an agent the list no longer offer
     expect(selection.set).toHaveBeenCalledWith("test1");
     expect(host.selectChatSession).not.toHaveBeenCalled();
     owner.dispose();
+  });
+
+  it("reads the list again when the Gateway refuses the open chat's agent, and moves the chat", async () => {
+    vi.useFakeTimers();
+    try {
+      const { owner, host, selection } = stubHost({
+        routeId: "chat",
+        activeSessionKey: "agent:main:chat-sectest1",
+      });
+      Object.assign(host, { syncSidebarWorkboard: vi.fn(), previousGatewayPhase: null });
+      owner.synchronizeGateway({ phase: "disconnected", client: null, sessionKey: "" } as never);
+      noteGatewayRequestError(new Error("anything else"));
+      noteGatewayRequestError({ details: { reason: "something else" } });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(host.context.agents.refreshList).not.toHaveBeenCalled();
+      noteGatewayRequestError({ details: { reason: GOVERNANCE_AGENT_NOT_ASSIGNED } });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(host.context.agents.refreshList).toHaveBeenCalledTimes(1);
+      expect(selection.set).toHaveBeenCalledWith("test1");
+      expect(host.selectChatSession).toHaveBeenCalledWith("agent:test1:main", "test1");
+      owner.dispose();
+      noteGatewayRequestError({ details: { reason: GOVERNANCE_AGENT_NOT_ASSIGNED } });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(host.context.agents.refreshList).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves a chat on another agent alone", async () => {
