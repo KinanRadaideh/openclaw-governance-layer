@@ -803,6 +803,17 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
   - No other Chapter 3 sentence names Ask OpenClaw (checked 2026-12-13 against the 2026-12-09
     file). Record: `mg/WORK-LOG-2026-12-13.md`.
 
+### 3.17 A new account's password is temporary (3.5.4.2 Two-Gate Authentication)
+
+- **C170.** **NOW (built 2026-12-13, uncommitted at the time of writing; Mohammad's decision).**
+  The password Root types when creating an account is temporary, as a reset's is: the account
+  signs in with it within 24 hours, and only to choose its own. The first Root, created at
+  bootstrap, chooses its own and is not affected.
+  - 3.5.4.2, C165's sentence "a password Root sets is temporary (24 hours, and the session can
+    only change it)" now holds as written for creation too; if the text says "a password Root
+    resets", make it "a password Root sets, at creation or by a reset". The holder's notice of a
+    reset is not shown after a creation (there was no reset). Record: `mg/WORK-LOG-2026-12-13.md`.
+
 ## 7. Chapters 4 and 5
 
 - **C118.** **Chapter 4 evidence for T70:** `src/governance/rule-description.test.ts` (13; 14 on 2026-10-13),
