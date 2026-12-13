@@ -65,6 +65,7 @@ is correct without it; the **material** items are evidence and sentences for Cha
 | C158 | required | 3.5.2.2 Evaluation Order, 3.5.3.2–3.5.3.4, roles table (§3.12) | Root sees the installation ledger's events, marked, and verifies that chain (T97, built 2026-11-10) |
 | C161 | required | 3.4 Log Integrity, 3.5.3.2, 3.5.3.3, storage, 3.5.12, roles table (§3.13) | Signing periods on top of the chain, and the remembered signing key (T89, built 2026-11-12) |
 | C163 | required | 3.5.6 Session Control: Kill Switch, Table 3.x session controls, Figure kill switch (§3.14) | The lock ledger entry says where the time to a confirmed stop went; a dashboard prompt's confirmed stop includes closing its stopped turn (`3a1d108296e`, 2026-11-27) |
+| C169 | required | 3.5.5.2 OpenClaw's Chat Page (§3.16) | Ask OpenClaw is turned off for every account, Root included (Mohammad, 2026-12-13); the sentence "Ask OpenClaw is limited to Root and Administrators" is no longer true |
 | C112 | waits (T74) | 3.5.5 to 3.6, older items (§3.10) | 3.5.12 System Security's audit-ledger row once an off-host witness exists |
 | C118 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 evidence for T70 |
 | C119 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 examples of finding classes |
@@ -781,6 +782,26 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
   - Optional consistency: 3.5.5.1 Governance Page Prompts says "the account-attributed ledger
     entry"; since `ba78603641f` the entry also names the account's tier, as the Chat page text
     already says of Chat messages.
+
+### 3.16 Ask OpenClaw turned off (3.5.5.2 OpenClaw's Chat Page)
+
+- **C169.** **NOW (built 2026-12-13, uncommitted at the time of writing; Mohammad's decision).**
+  Ask OpenClaw, OpenClaw's setup assistant, is turned off for every governance account, Root and
+  Administrators included. Anchored on `docs-notes/report/ch3-revised-2026-12-09.tex`.
+  - 3.5.5.2 OpenClaw's Chat Page, second paragraph: "Ask OpenClaw is limited to Root and
+    Administrators." → "Ask OpenClaw is turned off for every account, Root included: the gate
+    refuses it, and the Gateway does not offer it to the browser, so the Control UI shows no
+    way to open it." The refusal is not recorded in the ledger, as the User and Viewer refusal
+    was not before.
+  - Same subsection, first paragraph: "… reading history, and OpenClaw's built-in assistant,
+    Ask OpenClaw." stays true (the gate is what refuses it); optional: "… and OpenClaw's
+    built-in assistant, Ask OpenClaw, which it refuses."
+  - 3.5.5.3 Other Prompt Sources: "Ask OpenClaw is not a registered agent, so its prompts are
+    recorded in the installation ledger." stays true: the command line's Ask OpenClaw is
+    unchanged (Mohammad's choice C of 2026-12-01: the command line, chat channels and
+    scheduled jobs are not governed by the Chat page's account).
+  - No other Chapter 3 sentence names Ask OpenClaw (checked 2026-12-13 against the 2026-12-09
+    file). Record: `mg/WORK-LOG-2026-12-13.md`.
 
 ## 7. Chapters 4 and 5
 
