@@ -40,7 +40,7 @@ import { resolveEffectiveJobAgentId } from "../cron/service/ops-shared.js";
 import { loadCronJobsStore, resolveCronJobsStorePathFromConfig } from "../cron/store.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { loadExecApprovals } from "../infra/exec-approvals-store.js";
-import { normalizeAgentId } from "../routing/session-key.js";
+import { LEGACY_IMPLICIT_AGENT_ID, normalizeAgentId } from "../routing/session-key.js";
 import { resolveOpenClawAgentSqlitePath } from "../state/openclaw-agent-db.paths.js";
 import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
 import { activeSessionAgentIds } from "./active-sessions.js";
@@ -171,25 +171,53 @@ const HOST_REFUSAL_REMEDY: Record<Extract<HostAgentDeletion, { ok: false }>["cod
 };
 
 /**
- * Runs OpenClaw's own delete for one agent, after the checks that must pass first.
+ * Why OpenClaw's own delete will never run for this agent, whatever the operator does next, or
+ * `undefined`. Mirrors the two refusals `agents.delete` makes before anything else: `main`
+ * (it owns the shared legacy auth store) and the configured default agent.
  *
- * Every refusal here happens before governance changes anything, so the agent stays
- * registered and governed and the operator can choose again.
+ * Finding AI (VPS, 2026-12-14): deleting an organisation the way OpenClaw does met `main` third
+ * in its agent list and stopped there, two agents already gone and the organisation still
+ * standing. Asked per agent just before its delete, since removing agents can change which one
+ * OpenClaw counts as its default. A configuration that cannot be read answers `undefined`, and
+ * OpenClaw's own refusal still stands behind it.
  */
-export async function runFullHostDeletion(
+export async function hostNeverDeletesAgent(
   agentId: string,
-): Promise<FullHostDeletionSuccess | FullHostDeletionRefusal> {
+): Promise<"reserved" | "default-agent" | undefined> {
   const id = normalizeAgentId(agentId);
-  const deleter = registeredDeleter;
-  if (!deleter) {
-    return {
-      ok: false,
-      code: "full-delete-unavailable",
-      message:
-        "OpenClaw's own delete runs inside the Gateway, and no running Gateway is serving this request.",
-      remedy:
-        "Nothing was changed. Try again from a running Gateway's dashboard, or delete from OpenClaw's agent list only.",
-    };
+  if (id === LEGACY_IMPLICIT_AGENT_ID) {
+    return "reserved";
+  }
+  try {
+    return id === normalizeAgentId(resolveDefaultAgentId(await runtimeConfig()))
+      ? "default-agent"
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const FULL_DELETE_UNAVAILABLE: FullHostDeletionRefusal = {
+  ok: false,
+  code: "full-delete-unavailable",
+  message:
+    "OpenClaw's own delete runs inside the Gateway, and no running Gateway is serving this request.",
+  remedy:
+    "Nothing was changed. Try again from a running Gateway's dashboard, or delete from OpenClaw's agent list only.",
+};
+
+/**
+ * The refusals `runFullHostDeletion` makes before it deletes anything, without deleting: no
+ * Gateway to run the delete, the agent still working, the governance directory inside its
+ * folders. `undefined` when none applies. An organisation deletion asks this of every agent
+ * before deleting the first (finding AI), so one of these can no longer stop it halfway.
+ */
+export async function checkFullHostDeletion(
+  agentId: string,
+): Promise<FullHostDeletionRefusal | undefined> {
+  const id = normalizeAgentId(agentId);
+  if (!registeredDeleter) {
+    return FULL_DELETE_UNAVAILABLE;
   }
   if (agentHasRunningWork(id)) {
     return {
@@ -209,6 +237,27 @@ export async function runFullHostDeletion(
       remedy:
         "Nothing was changed. Delete from OpenClaw's agent list only, or move the governance directory out of the agent's folders first.",
     };
+  }
+  return undefined;
+}
+
+/**
+ * Runs OpenClaw's own delete for one agent, after the checks that must pass first.
+ *
+ * Every refusal here happens before governance changes anything, so the agent stays
+ * registered and governed and the operator can choose again.
+ */
+export async function runFullHostDeletion(
+  agentId: string,
+): Promise<FullHostDeletionSuccess | FullHostDeletionRefusal> {
+  const id = normalizeAgentId(agentId);
+  const refusal = await checkFullHostDeletion(id);
+  if (refusal) {
+    return refusal;
+  }
+  const deleter = registeredDeleter;
+  if (!deleter) {
+    return FULL_DELETE_UNAVAILABLE;
   }
   const outcome = await deleter(id);
   if (outcome.ok) {

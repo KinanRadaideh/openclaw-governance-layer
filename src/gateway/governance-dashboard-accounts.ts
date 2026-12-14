@@ -671,6 +671,7 @@ export async function handleGovernanceAccountRoutes(
       agentsDeleted: result.agentsDeleted,
       ledgerRetainedAt: result.ledgerRetainedAt,
       attachmentsRetained: result.attachmentsRetained,
+      listOnlyAgents: result.listOnlyAgents,
       residue: result.residue,
       // Still a 200: the organisation is gone, which is what was asked for.
       // These are the steps after it that did not finish (finding 229), and

@@ -687,7 +687,12 @@ export const enGovernance: TranslationMap = {
       typeToEnable: "Type {username} exactly to enable this",
       deleteButton: "Delete organisation",
       agentsChoiceMessage:
-        "Delete this organisation and everything in it? Every account and every agent goes, your own Root account included, and this cannot be undone. Choose how its agents are deleted from OpenClaw; the audit ledger is kept either way.",
+        'Delete this organisation and everything in it? Every account and every agent goes, your own Root account included, and this cannot be undone. Choose how its agents are deleted from OpenClaw; the audit ledger is kept either way. OpenClaw never deletes its own agent "main" or its default agent its way: if you choose that way, those two are removed from its agent list only, and their files stay on the server.',
+      // Finding AI (2026-12-14): the organisation's dialog said "Keep this agent".
+      keepOrganisation: "Keep the organisation",
+      // Finding AI: added to the result when OpenClaw kept agents on its side.
+      deletedListOnly:
+        ' OpenClaw never deletes its own agent "main" or its default agent its way, so these were removed from its agent list only and their files stay on the server: {agents}.',
       deleted:
         "Organisation deleted: {accounts} account(s) and {agents} agent(s) removed. Its audit ledger was kept on the server.",
       deletedWithEvidence:

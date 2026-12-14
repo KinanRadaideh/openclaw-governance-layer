@@ -73,6 +73,12 @@ export type OrganisationDeletionResponse = {
    * complete, which is the reading this number exists to correct.
    */
   attachmentsRetained: number;
+  /**
+   * Agents removed from OpenClaw's agent list only although the deletion was the way OpenClaw
+   * does, because OpenClaw never deletes them that way (`main`, its default agent; finding AI).
+   * Optional for a Gateway that predates it.
+   */
+  listOnlyAgents?: string[];
   residue: string[];
   /**
    * Steps that failed *after* the organisation was already gone (finding 229),

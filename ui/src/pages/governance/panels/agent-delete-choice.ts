@@ -34,10 +34,15 @@ export function deletionChoiceMessage(message: string, insideWorkspaceOf?: strin
     : message;
 }
 
-/** Asks which deletion to run. Resolves `null` when the operator keeps the agent. */
+/**
+ * Asks which deletion to run. Resolves `null` when the operator keeps the agent, or the
+ * organisation: `cancelLabel` names what is kept (finding AI: the organisation's dialog said
+ * "Keep this agent").
+ */
 export function chooseHostDeletion(
   message: string,
   insideWorkspaceOf?: string,
+  cancelLabel: string = t("governance.agents.cancelRemove"),
 ): Promise<GovernanceHostDeletionMode | null> {
   return showChoiceDialog<GovernanceHostDeletionMode>({
     title: t("governance.confirm.title"),
@@ -55,7 +60,7 @@ export function chooseHostDeletion(
         danger: true,
       },
     ],
-    cancelLabel: t("governance.agents.cancelRemove"),
+    cancelLabel,
   });
 }
 

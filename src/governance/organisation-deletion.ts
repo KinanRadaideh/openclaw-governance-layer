@@ -83,7 +83,11 @@ import { join } from "node:path";
 import { formatErrorMessage } from "../infra/errors.js";
 import { guardOrganisationDeletion } from "./account-guards.js";
 import { ADMIN_ACTIONS, recordAdminAction, type AuditActorInput } from "./admin-audit.js";
-import type { HostDeletionMode } from "./agent-host-deletion.js";
+import {
+  checkFullHostDeletion,
+  hostNeverDeletesAgent,
+  type HostDeletionMode,
+} from "./agent-host-deletion.js";
 import { deprovisionAgent } from "./agent-provisioning.js";
 import { listAgents } from "./agent-registry.js";
 import { retainSentAttachments } from "./attachment-store.js";
@@ -135,6 +139,13 @@ export type OrganisationDeletionResult =
        * files by finding them.
        */
       attachmentsRetained: number;
+      /**
+       * Agents removed from OpenClaw's agent list only although the deletion was the way OpenClaw
+       * does, because OpenClaw never deletes them that way: `main` and its default agent (finding
+       * AI). Their files stay on the server, as they would under OpenClaw's own delete. Empty for
+       * a list-only deletion, where every agent goes that way by choice.
+       */
+      listOnlyAgents: string[];
       /**
        * Files the purge could not remove. Not a failure: the accounts and
        * agents are gone, which is what was asked for, and what is left is inert
@@ -217,38 +228,93 @@ export async function deleteOrganisation(
     };
   }
 
-  const agents = await listAgents(input.groupId);
+  // Finding AI (VPS, 2026-12-14): deleting the way OpenClaw does stopped at `main`, which
+  // OpenClaw never deletes, after two agents were already gone. So, before anything is deleted:
+  // the agents OpenClaw keeps (`main`, its default agent) are removed from its agent list only,
+  // as OpenClaw itself would leave them, and go last, because removing the default first would
+  // make the next agent the default; and every other agent must pass the checks OpenClaw's
+  // delete makes first, or nothing is deleted.
+  const listed = await listAgents(input.groupId);
+  const keptByHost = new Set<string>();
+  if (hostDeletion === "full") {
+    for (const agent of listed) {
+      if (await hostNeverDeletesAgent(agent.id)) {
+        keptByHost.add(agent.id);
+        continue;
+      }
+      const refusal = await checkFullHostDeletion(agent.id);
+      if (refusal) {
+        return {
+          ok: false,
+          stage: "preflight",
+          message: `Agent "${agent.id}" cannot be deleted the way OpenClaw does: ${refusal.message}`,
+          remedy:
+            "No agent and no account was deleted. " +
+            refusal.remedy
+              .replace(/^Nothing was changed\.\s*/u, "")
+              .replace(/then delete it\.$/u, "then delete the organisation again."),
+          agentsDeleted: 0,
+        };
+      }
+    }
+  }
+  const agents = [
+    ...listed.filter((agent) => !keptByHost.has(agent.id)),
+    ...listed.filter((agent) => keptByHost.has(agent.id)),
+  ];
   await recordAdminAction(input.groupId, {
     actor,
     action: ADMIN_ACTIONS.organisationDeleteRequest,
     target:
       `organisation ${input.groupId} deletion requested: ` +
       `${accounts.length} account(s), ${agents.length} agent(s), agents deleted ` +
-      (hostDeletion === "full" ? "the way OpenClaw does" : "from OpenClaw's agent list only"),
+      (hostDeletion === "full" ? "the way OpenClaw does" : "from OpenClaw's agent list only") +
+      (keptByHost.size > 0
+        ? `, except ${[...keptByHost].join(", ")}, which OpenClaw never deletes that way: from its agent list only`
+        : ""),
     subjectId: input.groupId,
   });
 
   let agentsDeleted = 0;
   /** Agents deleted whose ledger entry would not be written. See the loop. */
   const unrecordedAgents: string[] = [];
+  /** Agents removed from OpenClaw's agent list only, because OpenClaw never deletes them its way. */
+  const listOnlyAgents: string[] = [];
   for (const agent of agents) {
+    // Asked again here, not only above: removing agents can move OpenClaw's default.
+    const keep =
+      hostDeletion === "full" &&
+      (keptByHost.has(agent.id) || (await hostNeverDeletesAgent(agent.id)) !== undefined);
     const removed = await deprovisionAgent(
-      { agentId: agent.id, groupId: input.groupId, deleteFromHost: true, hostDeletion },
+      {
+        agentId: agent.id,
+        groupId: input.groupId,
+        deleteFromHost: true,
+        hostDeletion: keep ? "roster" : hostDeletion,
+      },
       actor,
     );
     if (!removed.ok) {
+      // The one-agent remedy opens with "Nothing was changed.", true of this agent and not of
+      // the organisation when agents before it are gone (finding AI): said of the agent here.
+      const unchanged = /^Nothing was changed\.\s*/u;
+      const agentRemedy = removed.remedy.replace(unchanged, "");
       return {
         ok: false,
         stage: "agents",
-        message: `Agent "${agent.id}" could not be deleted: ${removed.message}`,
+        message: `Agent "${agent.id}" could not be deleted: ${asSentence(removed.message)}`,
         // Says what survives, because the answer is the reassuring one and an
         // operator staring at a failed irreversible action will not assume it.
         remedy:
           `The organisation was not deleted and you are still signed in. ` +
           pluralizeCounts(`${agentsDeleted} agent(s) were deleted before this one. `) +
-          `${removed.remedy} Then run the deletion again. It skips what is already gone.`,
+          (unchanged.test(removed.remedy) ? `Agent "${agent.id}" itself was not changed. ` : "") +
+          `${agentRemedy} Then run the deletion again. It skips what is already gone.`,
         agentsDeleted,
       };
+    }
+    if (keep) {
+      listOnlyAgents.push(agent.id);
     }
     agentsDeleted += 1;
     if (removed.auditError) {
@@ -338,7 +404,7 @@ export async function deleteOrganisation(
         action: ADMIN_ACTIONS.organisationDelete,
         target:
           `organisation ${input.groupId} deleted: ${deleted.length} account(s), ` +
-          `${agentsDeleted} agent(s); audit ledger retained`,
+          `${agentsDeleted} agent(s)${listOnlyClause(listOnlyAgents)}; audit ledger retained`,
         subjectId: input.groupId,
       }),
   );
@@ -370,7 +436,7 @@ export async function deleteOrganisation(
         action: ADMIN_ACTIONS.organisationDelete,
         target:
           `organisation ${input.groupId} deleted: ${deleted.length} account(s), ` +
-          `${agentsDeleted} agent(s); audit ledger retained at ${dir}` +
+          `${agentsDeleted} agent(s)${listOnlyClause(listOnlyAgents)}; audit ledger retained at ${dir}` +
           (residue.length > 0 ? `; ${residue.length} file(s) could not be removed` : ""),
         subjectId: input.groupId,
       }),
@@ -382,9 +448,23 @@ export async function deleteOrganisation(
     agentsDeleted,
     ledgerRetainedAt: dir,
     attachmentsRetained,
+    listOnlyAgents,
     residue,
     incomplete,
   };
+}
+
+/** The ledger clause naming the agents OpenClaw kept on its side (finding AI). */
+function listOnlyClause(agentIds: readonly string[]): string {
+  return agentIds.length > 0
+    ? ` (${agentIds.join(", ")} from OpenClaw's agent list only: OpenClaw never deletes them its way)`
+    : "";
+}
+
+/** OpenClaw's refusals can end without a full stop; the remedy follows them on one line. */
+function asSentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /**

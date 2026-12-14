@@ -305,6 +305,56 @@ describe("deleting the organisation", () => {
 
     expect(deleteOrganisation).toHaveBeenCalledWith("root", "roster");
   });
+
+  // T47-OWASP finding AI (VPS, 2026-12-14): the organisation's dialog said "Keep this agent",
+  // and nothing said that OpenClaw never deletes "main" or its default agent its way.
+  it("says what happens to main, keeps the organisation by name, and names the agents kept", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const deleteOrganisation = vi.fn(async () => ({
+      ok: true,
+      accountsDeleted: 9,
+      agentsDeleted: 3,
+      ledgerRetainedAt: "/governance/groups/g1",
+      attachmentsRetained: 0,
+      listOnlyAgents: ["main"],
+      residue: [],
+      incomplete: [],
+    }));
+    const onDeleted = vi.fn();
+    let last: Promise<unknown> = Promise.resolve();
+    render(
+      renderOrganisationSection({
+        api: () => ({ deleteOrganisation }) as never,
+        run: (action) => {
+          last = action();
+          return last.then(() => undefined);
+        },
+        confirmThen: async () => {},
+        identity: { username: "root", role: "root", assignedAgents: [] } as GovernanceIdentity,
+        busy: false,
+        accountCount: 9,
+        drafts: { ...emptyAccountDrafts(), orgConfirmName: "root" },
+        onDraft: () => {},
+        onDeleted,
+      }),
+      container,
+    );
+
+    buttonIn(container, "Delete organisation")?.click();
+    const text = words(dialog());
+    expect(text).toContain('OpenClaw never deletes its own agent "main" or its default agent');
+    expect(buttonIn(dialog(), "Keep this agent")).toBeUndefined();
+    expect(buttonIn(dialog(), "Keep the organisation")).toBeDefined();
+    buttonIn(dialog(), "Delete the way OpenClaw does")?.click();
+    await vi.waitFor(() => expect(deleteOrganisation).toHaveBeenCalled());
+    await last;
+
+    expect(deleteOrganisation).toHaveBeenCalledWith("root", "full");
+    expect(onDeleted).toHaveBeenCalledWith(
+      'Organisation deleted: 9 accounts and 3 agents removed. Its audit ledger was kept on the server. OpenClaw never deletes its own agent "main" or its default agent its way, so these were removed from its agent list only and their files stay on the server: main.',
+    );
+  });
 });
 
 describe("what the page says afterwards", () => {
