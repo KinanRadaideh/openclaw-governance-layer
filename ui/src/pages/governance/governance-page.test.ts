@@ -1296,3 +1296,74 @@ describe("the refresh re-reads who this account is", () => {
     );
   });
 });
+
+// T47 finding AJ (VPS, 2026-12-14): the organisation was deleted, and the sign-in screen said
+// "Your session ended (after 30 minutes without activity, …)" instead of what was deleted. The
+// deletion revokes the session that asked, so the refresh after it is refused; the page took
+// that for an expired session and cleared the result. Driven through the real button, dialog
+// and requests, with the refresh refused as it is on a real Gateway.
+describe("deleting the organisation says what was deleted (finding AJ)", () => {
+  it("shows the deletion's result on the create-Root screen, not 'Your session ended'", async () => {
+    const el = await mount({ identity: identity("root"), policy: policy([]) });
+    const realFetch = globalThis.fetch;
+    const withContext = el as unknown as { context: unknown };
+    const realContext = withContext.context;
+    withContext.context = { basePath: "", gateway: { snapshot: null, connection: null } };
+    globalThis.fetch = (async (input: unknown) => {
+      if (String(input).includes("organisation/delete")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              accountsDeleted: 9,
+              agentsDeleted: 4,
+              ledgerRetainedAt: "/governance/groups/g1",
+              attachmentsRetained: 0,
+              listOnlyAgents: ["main"],
+              residue: [],
+              incomplete: [],
+            }),
+        };
+      }
+      // Every account is gone, the session with them: governance's own 401, by its type.
+      return {
+        ok: false,
+        status: 401,
+        text: async () =>
+          JSON.stringify({
+            error: { message: "Governance login required", type: "governance_login_required" },
+          }),
+      };
+    }) as unknown as typeof globalThis.fetch;
+    try {
+      const confirm = inputByLabel(el, "Type root to confirm");
+      expect(confirm, "the organisation panel is on Root's page").toBeDefined();
+      await typeInto(el, confirm!, "root");
+      buttonByText(el, "Delete organisation")?.click();
+      await el.updateComplete;
+      const choice = Array.from(
+        document.body.querySelectorAll("openclaw-modal-dialog button"),
+      ).find((button) => (button.textContent ?? "").trim() === "Delete the way OpenClaw does");
+      expect(choice, "the dialog asks how the agents are deleted").toBeDefined();
+      (choice as HTMLButtonElement).click();
+      for (let tick = 0; tick < 20; tick += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        await el.updateComplete;
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+      withContext.context = realContext;
+    }
+
+    expect(el.identity, "the deletion signed this page out").toBeNull();
+    const text = el.textContent ?? "";
+    expect(text).toContain("Organisation deleted: 9 accounts and 4 agents removed.");
+    expect(text).toContain("removed from its agent list only");
+    expect(text).toContain("Create the Root account");
+    expect(text).not.toContain("Your session ended");
+  });
+});

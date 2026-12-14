@@ -762,8 +762,15 @@ class GovernancePage extends OpenClawLightDomElement {
    * state of the system.
    */
   private markSessionExpired(): void {
+    // T47 finding AJ (VPS, 2026-12-14): deleting the organisation revokes the session that
+    // asked, so the refresh after it is refused and lands here, and `endSession` cleared the
+    // result `onDeleted` had put in `error`: the screen said "Your session ended (after 30
+    // minutes…)" instead of what was deleted. With no account left on the installation
+    // (`needsBootstrap`), no session expired; the message on screen is the reason, and stays.
+    const deletionNotice = this.needsBootstrap ? this.error : null;
     this.endSession();
-    this.sessionExpired = true;
+    this.error = deletionNotice;
+    this.sessionExpired = deletionNotice === null;
   }
 
   /**
@@ -1197,9 +1204,10 @@ class GovernancePage extends OpenClawLightDomElement {
               // Two facts recorded, and then the ordinary session-lost path does
               // the rest of the work. The deletion revoked the session that
               // authorised it, so `run`'s refresh immediately 401s and
-              // `markSessionExpired` clears the screen, which is exactly right
-              // here and needs no special case. It leaves `error` and
-              // `needsBootstrap` alone, which is why these two survive it.
+              // `markSessionExpired` clears the screen. `endSession` clears
+              // `error` (this comment used to say it did not: finding AJ), so
+              // `markSessionExpired` puts it back when `needsBootstrap` says no
+              // account is left, instead of saying the session expired.
               //
               // `needsBootstrap` is the honest state afterwards: no account exists
               // on this installation, so the sign-in form should be the one that
