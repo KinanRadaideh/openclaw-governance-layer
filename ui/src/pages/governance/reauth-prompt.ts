@@ -4,7 +4,7 @@
 // The server answers a critical request with `reauth_required` when the session has not entered
 // its password in the last ten minutes. The API client then calls `requestReauthentication`, which
 // asks here, sends the password to `session/reauth`, and lets the client retry the request once.
-// A native `<dialog>`, created on demand, so no page has to host it and every panel's critical
+// A native dialog element, created on demand, so no page has to host it and every panel's critical
 // action gets the same prompt without knowing about it.
 import { t } from "../../i18n/index.ts";
 import { GovernanceApiError } from "./api.errors.ts";

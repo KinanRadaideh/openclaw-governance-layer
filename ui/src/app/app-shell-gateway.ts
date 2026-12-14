@@ -261,16 +261,32 @@ export class ShellGatewayOwner {
     if (rosterDiff.changedIds.length > 0) {
       void context.agentIdentity.ensure(rosterDiff.changedIds);
     }
-    const nextIds = new Set(next.agents.map((agent) => agent.id));
-    if (
-      activeAgentId &&
-      context.agentSelection.state.selectedId === activeAgentId &&
-      next.agents.length > 0 &&
-      !nextIds.has(activeAgentId)
-    ) {
-      context.agentSelection.set(next.defaultId);
-      this.followSelectionOffRemovedAgent(activeAgentId, next);
+    if (next.agents.length === 0) {
+      return;
     }
+    const nextIds = new Set(next.agents.map((agent) => normalizeAgentId(agent.id)));
+    // The picker reconciles itself to the default the moment the new list is published, before
+    // this await returns, so "is the picker still on the removed agent" is usually already false
+    // here. Decide by the list instead: an agent it held before (or the picker's agent) and no
+    // longer holds is removed (T47-OWASP AE/AH retest on 655ad47, 2026-12-14: the picker moved to
+    // Zebra Quill but `/chat/test1` stayed open).
+    const removedIds = new Set(
+      [...(previous?.agents ?? []).map((agent) => agent.id), activeAgentId ?? ""]
+        .filter((id) => id.trim())
+        .map((id) => normalizeAgentId(id))
+        .filter((id) => !nextIds.has(id)),
+    );
+    if (removedIds.size === 0) {
+      return;
+    }
+    const selectedId = context.agentSelection.state.selectedId;
+    if (!selectedId || removedIds.has(normalizeAgentId(selectedId))) {
+      context.agentSelection.set(next.defaultId);
+    }
+    const followId = context.agentSelection.state.selectedId;
+    const targetId =
+      followId && nextIds.has(normalizeAgentId(followId)) ? followId : next.defaultId;
+    this.followSelectionOffRemovedAgent(removedIds, { ...next, defaultId: targetId });
   }
 
   /**
@@ -281,7 +297,7 @@ export class ShellGatewayOwner {
    * stayed open, and "hi" went to main and was refused). Any other page is left where it is.
    */
   private followSelectionOffRemovedAgent(
-    removedAgentId: string,
+    removedAgentIds: ReadonlySet<string>,
     roster: { defaultId: string; mainKey?: string | null },
   ): void {
     const routeId = this.host.routeState.routeId;
@@ -289,7 +305,7 @@ export class ShellGatewayOwner {
       return;
     }
     const openAgentId = parseAgentSessionKey(this.host.activeSessionKey)?.agentId;
-    if (!openAgentId || normalizeAgentId(openAgentId) !== normalizeAgentId(removedAgentId)) {
+    if (!openAgentId || !removedAgentIds.has(normalizeAgentId(openAgentId))) {
       return;
     }
     const sessionKey = buildAgentMainSessionKey({

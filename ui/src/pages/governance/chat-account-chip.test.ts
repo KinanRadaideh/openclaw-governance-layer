@@ -34,6 +34,9 @@ function setHidden(hidden: boolean): void {
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
 }
 
+// vi.waitFor gives up after 1 s by default; a loaded full UI run took longer for the first render.
+const SETTLE = { timeout: 10_000 };
+
 describe("the Chat page's Governance chip", () => {
   it("disappears within a minute once the session has ended by itself", async () => {
     const whoami = vi
@@ -44,7 +47,7 @@ describe("the Chat page's Governance chip", () => {
     await vi.waitFor(async () => {
       await chip.updateComplete;
       expect(words(chip)).toContain("SecTest1");
-    });
+    }, SETTLE);
     await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS);
     await chip.updateComplete;
     expect(whoami).toHaveBeenCalledTimes(2);
@@ -63,7 +66,7 @@ describe("the Chat page's Governance chip", () => {
     await vi.waitFor(async () => {
       await chip.updateComplete;
       expect(words(chip)).toContain("SecTest");
-    });
+    }, SETTLE);
     setHidden(true);
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS * 2);
@@ -74,13 +77,13 @@ describe("the Chat page's Governance chip", () => {
       await chip.updateComplete;
       expect(whoami).toHaveBeenCalledTimes(2);
       expect(words(chip)).toBe("");
-    });
+    }, SETTLE);
   });
 
   it("does not check again while nobody is shown, or after it is removed", async () => {
     const whoami = vi.fn().mockRejectedValue(new GovernanceApiError("login required", 401));
     const chip = mount(whoami);
-    await vi.waitFor(() => expect(whoami).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(whoami).toHaveBeenCalledTimes(1), SETTLE);
     await vi.advanceTimersByTimeAsync(CHAT_ACCOUNT_RECHECK_MS * 3);
     expect(whoami).toHaveBeenCalledTimes(1);
     document.dispatchEvent(new Event("visibilitychange"));
