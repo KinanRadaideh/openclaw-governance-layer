@@ -813,6 +813,16 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
     only change it)" now holds as written for creation too; if the text says "a password Root
     resets", make it "a password Root sets, at creation or by a reset". The holder's notice of a
     reset is not shown after a creation (there was no reset). Record: `mg/WORK-LOG-2026-12-13.md`.
+- **C171.** **NOW (built 2026-12-14, uncommitted at the time of writing; Mohammad's decision;
+  T47 finding AI).** Deleting the organisation "the way OpenClaw does" removes `main` and
+  OpenClaw's default agent from OpenClaw's agent list only, because OpenClaw's own delete never
+  deletes them; their files stay on the server, and the result and both ledger entries name
+  them. Every other agent is checked before the first is deleted (no running Gateway, still
+  working, the governance directory inside its folders), so one of those refusals deletes
+  nothing. Before: the deletion met `main` after two agents and stopped halfway.
+  - Where the report describes deleting an organisation (the two ways its agents go), add the
+    exception for `main` and the default agent, and that every agent is checked first.
+    Record: `mg/WORK-LOG-2026-12-14.md` §7.
 
 ## 7. Chapters 4 and 5
 
