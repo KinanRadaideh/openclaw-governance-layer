@@ -53,6 +53,11 @@ listing shows `/etc`. The baseline rule's own description says "inside the proje
 Kind: first sentence **F** (real: the rule's stated intent and its effect differ; the baseline
 pattern or its description could change). Second and third sentences **R**.
 For Chapter 4: a test listing through a link, before and after any fix.
+**Status 2026-12-18:** the link sentence is **fixed** (C174, 2026-12-17), and `ls -RL` too (C181, QA finding
+463): the shipped rule vouches only for a folder that stays inside the project, links followed,
+and not for a recursive listing that follows links. Uncommitted at the time of writing; laptop
+tests pass, VPS retest owed. The same fix removes L3's "listing through a link" clause. The two
+**R** sentences stay as rule descriptions.
 
 **L3.** Ch3: System Security, table row "Shell commands and browser", Limit cell.
 Text: "Command arguments are not checked by path or network rules. listing through a link can
@@ -81,6 +86,9 @@ policy file, which the core self-protecting denials are meant to prevent. The ed
 (sealed policy, integrity alert), not prevented.
 Kind: first two sentences **R**; policy-file edit **T/F** (separate OS account for tools is the
 real fix, future work); counter **F** (persist the counter).
+**Status 2026-12-18:** the counter is **fixed** (C173, 2026-12-17): persisted in a sealed file, so a rollback or
+deletion across a restart is detected (seen live in the QA of 2026-12-18). What remains is the
+**T** part: rolling back the counter file as well, by someone who controls the host.
 For Chapter 4: the live test of an agent editing `policy.json` through an interpreter rule and
 the alert it raised (2026-10-12, `mg/` session log of T86 D9).
 
@@ -210,6 +218,10 @@ tool's schema is refused by the agent loop before the governance gate runs
 (`packages/agent-core/src/agent-loop.ts`, validation at the `validateToolArguments` call, the
 gate later inside the tool wrapper). It is not yet checked whether anything records such a call
 in the ledger. Matters for Requirement 5's "100%".
+**Status 2026-12-18:** **checked and fixed** (C175, 2026-12-17): such calls left no entry; every call the host
+answers without running it (invalid arguments, an unknown tool, a loop-detector batch veto, an
+extension block, a run stopped first) is now recorded as `deny` with the reason. Seen live in
+the QA of 2026-12-18. Requirement 5 is argued as met (decision 3).
 
 **L56 (added 2026-11-09 with T95/T96; not in Chapter 3).** Ch3: none (C154 states that every rule
 removal is recorded with its expiry status).
@@ -269,6 +281,9 @@ server and standalone verification reject a checkpoint ahead of the head or a ha
 head's sequence. They do not perform the append path's membership check for a lagging
 checkpoint."
 Kind: **M**; the second part **F** (verification could run the same membership check).
+**Status 2026-12-18:** the second part is **fixed** (C177, 2026-12-17): both verifiers run the membership check.
+The first sentence (removing entries back to the recorded head) stays, as a property of any local
+checkpoint (**M**/**T**).
 
 **L21.** Ch3: Hash Chaining and Verification (witness).
 Text: "A browser that never saw the removed entries cannot provide evidence of them. A holder of
@@ -300,6 +315,9 @@ Text: "The host redactor partially masks some long credentials, leaving a short 
 hint." and "A long secret masked with a hint leaves ten of its characters in the ledger."
 Kind: **F** candidate (mask fully at the ledger boundary; the hint is the host's choice for
 ordinary logs).
+**Status 2026-12-18:** **fixed** (C176, 2026-12-17, and C183, QA finding 465, for prompt entries and recorded
+intents, which their callers had masked with the hint first). The first sentence stays true of
+ordinary logs. Residual: an attachment's declared file name keeps the hint (also displayed).
 
 **L25.** Ch3: Analysis of Design Requirements (Requirement 8) and Data Sanitization.
 Text: "Conversation text is excluded from log scrubbing so an agent can use a supplied credential.
@@ -391,6 +409,9 @@ Kind: **M**. For Chapter 4: dispatch and confirmed-stop times per case; one live
 **L35.** Ch3: Two-Gate Authentication.
 Text: "The process-local throttle holds at most 1,000 keys and resets when the Gateway restarts."
 Kind: **F** candidate (persist the throttle) or **D**.
+**Status 2026-12-18:** the restart part is **fixed** by the OWASP work (`4c7fd454a5f`, 2026-12-12):
+the throttle is kept in a private file, so a lockout and a count below it survive a restart
+(`login-throttle.persist.test.ts`). The 1,000-key bound stays (**D**).
 
 **L36.** Same section.
 Text: "Authentication events are submitted to the ledger on a best-effort basis. Failure records
@@ -434,6 +455,8 @@ Text: "OpenClaw's own Control UI chat receives no such channel-delivered notice.
 Control UI's own chat receives no notice directing it to the dashboard. Channel access settings
 determine who can send prompts. Other host approvals use their own authorization surfaces"
 Kind: notice **F** candidate (small); channel access and host approvals **S**.
+**Status 2026-12-18:** the notice is **fixed** (C172, 2026-12-17): the Chat page shows "Waiting for approval on
+the governance dashboard…" while an escalation waits (seen live in the QA of 2026-12-18).
 
 ## 11. Secondary runtime
 
@@ -649,3 +672,31 @@ accepted, as HTTP allows), AC-23 (agents run under the Gateway's operating-syste
 DP-3 (conversations and policy stored in plain text on the host), DP-5 (the Gateway token in the
 browser's `sessionStorage`), DP-11 (the ledger kept as evidence), GC-3 (no check of the running
 code), GC-11 (third-party review pending L70). Kind: **S**, **D**.
+
+## 16. Outbound messaging (added 2026-12-18)
+
+Decision 11 (Kinan, 2026-12-17) brought the five messaging tools under the gate (C179, with M11,
+M13, and M14 of 2026-12-18; C180, C184). Before that they were `ungoverned` (T8, D13 option B),
+which Chapter 3 states in the appendix's ungoverned-tools table; that statement goes. What
+remains, accepted by Kinan as limitations (2026-12-17 and, for L77, 2026-12-18):
+
+**L72.** A plugin's own extra file field (one the host does not read as an attachment) is not
+judged as a file; it is shown to the person asked, as any field the gate cannot read. Kind: **F**.
+
+**L73.** A credential the detector does not recognise, and inline bytes, can be sent. Kind: **S**
+(the detector is the ledger's own definition of a credential).
+
+**L74.** A file named by a sandbox's container path is judged as a path on the Gateway's host, as
+Chapter 3 already states for a sandbox working folder. Kind: **S**.
+
+**L75.** A recipient is matched as written: a different spelling of an allowed recipient is
+asked, never allowed. Kind: **R**.
+
+**L76.** A redirect followed while fetching an attached web address is not judged by the gate.
+The host's own fetch guard still refuses the metadata address and private addresses at every hop.
+Kind: **F**.
+
+**L77.** An attached web address is judged by network denials only, so data hidden in a link
+under a parameter name the detector does not recognise (`?d=…`), to a site no denial names, can
+be sent. A link carrying a detected credential is refused (M14). Kinan chose this over refusing
+links to unlisted sites, which would refuse most image links. Kind: **S** (decided).

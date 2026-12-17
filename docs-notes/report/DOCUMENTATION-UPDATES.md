@@ -66,6 +66,14 @@ is correct without it; the **material** items are evidence and sentences for Cha
 | C161 | required | 3.4 Log Integrity, 3.5.3.2, 3.5.3.3, storage, 3.5.12, roles table (§3.13) | Signing periods on top of the chain, and the remembered signing key (T89, built 2026-11-12) |
 | C163 | required | 3.5.6 Session Control: Kill Switch, Table 3.x session controls, Figure kill switch (§3.14) | The lock ledger entry says where the time to a confirmed stop went; a dashboard prompt's confirmed stop includes closing its stopped turn (`3a1d108296e`, 2026-11-27) |
 | C169 | required | 3.5.5.2 OpenClaw's Chat Page (§3.16) | Ask OpenClaw is turned off for every account, Root included (Mohammad, 2026-12-13); the sentence "Ask OpenClaw is limited to Root and Administrators" is no longer true |
+| C172 | required | Escalation Routing; System Security table, Approvals row (§3.18) | The Chat page now names the dashboard while an escalation waits (L41); two limitation sentences go |
+| C173 | required | System Security table, Interpreter rules row; interpreter paragraph (§3.18) | The policy seal's counter survives a restart (L4); the restart caveat goes |
+| C174 | required | Baseline Policy rule 3; System Security table, Shell commands row (§3.18) | The shipped listing rule keeps to the project through links (L2); the link sentence goes |
+| C175 | required | 3.2 Requirement 5; Summary; Ch 4 requirements table (§3.18) | Calls the host answers without running now reach the ledger (L13); Requirement 5 can be argued as met |
+| C176 | required | Data Sanitization (§3.18) | The ledger masks long secrets whole (L24); the "ten characters" sentence goes |
+| C177 | required | Hash Chaining and Verification (§3.18) | Both verifiers run the lagging-checkpoint check (L20); the "do not perform" sentence goes |
+| C178 | required | Management Interface; System Security table, Kill switch row (§3.18) | Please-wait window over the page while an agent is created, up to 20 s (Kinan's request); the Gateway still blocks, so D6-A stays open |
+| C179 | required | 3.2 Requirements 3 and 5; Baseline Policy; the gate; Escalation Routing; System Security table; Appendix `tab:gov-ungoverned` (§3.18) | Outbound messages governed (decision 11): recipient rules, approval for an unlisted recipient, a detected credential refused, attached files judged as reads (M11), attached web addresses by network denials (M13); the five tools leave the ungoverned table |
 | C112 | waits (T74) | 3.5.5 to 3.6, older items (§3.10) | 3.5.12 System Security's audit-ledger row once an off-host witness exists |
 | C118 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 evidence for T70 |
 | C119 | Ch 4/5 material | Chapters 4 and 5 (§7) | Chapter 4 examples of finding classes |
@@ -823,6 +831,454 @@ under the same rule: 3.5.9 Tenancy and Agent Registry already describes the boun
   - Where the report describes deleting an organisation (the two ways its agents go), add the
     exception for `main` and the default agent, and that every agent is checked first.
     Record: `mg/WORK-LOG-2026-12-14.md` §7.
+
+### 3.18 Fixes after the supervisor's comments (2026-12-17 on; decision record `SUPERVISOR-REVISION-2026-12-17.md` §5)
+
+Each entry removes a limitation sentence from the uploaded `chapter3.tex` (line numbers are that
+file's, in `docs-notes/report/references-ieee/Grad-Project-IEEE-references.zip`).
+
+- **C172.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1a; audit
+  L41).** OpenClaw's Chat page is now told that a governance escalation waits on the dashboard.
+  While the gate waits for an answer, the run sends the Chat page the same two lifecycle events
+  OpenClaw's own exec approvals use ("waiting-approval", then "approval-resolved"). The first
+  carries one sentence, and the page's working line shows it in place of "Working": "Waiting for
+  approval on the governance dashboard. An administrator or a user the agent is assigned to
+  answers it there. If nobody answers within about N minutes, it is refused." Nothing is written
+  to the conversation, so the model never reads it. Before, the Chat page showed only "Working"
+  and a timer until the answer or the time-out, because the Gateway's `send` cannot deliver a
+  channel notice to its own page.
+  - Why: the Chat page is where governance accounts talk to agents (Mohammad, 2026-12-02), and it
+    was the one place an escalation was silent.
+  - Code: `src/governance/approval-wait-notice.ts` (new); `src/agents/agent-tools.before-tool-call.approval.ts`
+    (emit while the governance wait lasts); `ui/src/pages/chat/tool-stream.ts` (keep the sentence;
+    the exec-queue snapshot no longer erases a governance wait) and the working line
+    (`chat-working-indicator.ts`, passed through `chat-pane-render.ts`, `chat-view.ts`,
+    `chat-thread.ts`, `chat-message-stream.ts`).
+  - Tests: `src/agents/agent-tools.before-tool-call.governance-wait.test.ts` (6; 2 fail on the old
+    code), `ui/src/pages/chat/tool-stream.node.test.ts` (+3; 2 fail on the old code),
+    `ui/src/pages/chat/components/chat-message.test.ts` (+1; fails on the old code). The checks that
+    nothing else changes (another plugin's approval sends nothing, OpenClaw's exec approvals keep
+    their label, an allowed escalation runs as before) pass on both. Commit: (owed). Live: (owed,
+    VPS retest).
+  - **Chapter 3 text.** Escalation Routing (l.2038): delete "OpenClaw's Chat page receives no
+    channel notice." and, after the sentence about messaging channels, add: "On OpenClaw's Chat
+    page, the run's working line names the dashboard, who answers, and when the request is
+    refused." System Security table, Approvals row, Limit cell (l.2540): delete "OpenClaw's own
+    Chat page receives no notice directing it to the dashboard." Chapter 4: a screenshot of the
+    working line during an escalation, from the VPS retest.
+- **C173.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1b; audit
+  L4).** The policy seal's write counter now survives a Gateway restart. The highest counter seen
+  is kept in `policy-seal-counter.json`, beside `policy.json` in the organisation's folder. It is
+  MAC'd under the installation key with its own label, so it cannot pass as a policy seal or
+  as another organisation's counter. A new Gateway process starts from it. So an earlier copy of
+  `policy.json` put back, or the file deleted, while the Gateway is down now raises the same
+  integrity alert ("earlier copy" or "deleted") at the next load as it does while the Gateway
+  runs. The first load after the upgrade records the counter without waiting for a write. A
+  missing or altered counter file counts as no record (no alert) and is rewritten at the next
+  write. A failed counter write never stops the policy write, since the kill switch saves the lock
+  through it.
+  - Remaining, and stated as the host trust assumption rather than as this row's limit: putting
+    back earlier copies of *both* files (or deleting both) and restarting looks like an earlier
+    state of the installation, which nothing on the same host can tell apart; the ledger
+    checkpoint has the same property.
+  - Code: `src/governance/policy-seal.ts`, `src/governance/paths.ts` (`policySealCounterFilePath`).
+    The kill switch's confirmed-stop time is unaffected (the lock is saved after it); the save
+    time it records separately gains one small file write.
+  - Tests: `src/governance/policy-file-seal.test.ts` +7 (32/32 with the race file). On HEAD's
+    seal code the two restart defects fail (an earlier copy, and the deletion, each while the
+    Gateway was down), as does the upgrade case. The other three new tests fail on HEAD only
+    because HEAD writes no counter file. Unchanged and passing on both: the store's own writes
+    raise nothing across restarts. Commit: (owed). Live: (owed, VPS retest: stop the Gateway, put
+    an older `policy.json` back, start it, expect the "earlier copy" alert).
+  - **Chapter 3 text.** System Security table, "Interpreter rules" row, Limit cell (l.2525):
+    delete "After a restart, the Gateway may fail to detect deletion or rollback (restoring an
+    older file) because the previous counter was held in memory". The interpreter paragraph
+    (l.2629–2630): replace "compares the counter with the highest value seen by the current
+    Gateway process" with "compares the counter with the highest value recorded, which a sealed
+    counter file keeps across restarts".
+- **C174.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1c; audit
+  L2).** The shipped listing rule ("Directory listing inside the project") now keeps to the
+  project through links. It matches a command only when the folder named resolves inside the
+  project once links are followed, by the same path normalizer the baseline read rule is judged
+  with. A relative folder is resolved from the folder the command runs in. So `ls notes`, with
+  `notes` a link to `/etc`, no longer matches it and is treated as any unlisted command
+  (escalated, or refused under the strict ask setting). Before, the rule judged the text only and
+  listed `/etc`. Unchanged: a link that stays inside the project, a folder that does not exist
+  yet, the bare commands, and any listing rule an Administrator wrote or changed (an "Always
+  allow" of `^ls -la /var/log$` still means what it says).
+  - Code: `src/governance/project-listing.ts` (new); `src/governance/policy-engine.ts` (+14: the
+    folder is resolved once per resource before the allow pass, and only the shipped rule, as
+    shipped, is held to it).
+  - Tests: `src/governance/command-working-folder.test.ts` +6 (22/22); 2 fail on HEAD's engine
+    (the link listing allowed, under either ask setting). Commit: (owed). Live: (owed, VPS:
+    `ln -s /etc notes` in an agent's workspace, then "run ls notes" on the Chat page: expect the
+    escalation and the ledger's `default-deny` ask).
+  - **Chapter 3 text.** Baseline Policy, rule 3: delete "A link in the argument can still point
+    outside the project." and, if kept, the two sentences after it, which the 2026-10-24 audit
+    marked as restating the rule (A3). Add: "The folder named is resolved through links, as a
+    read is, and the rule does not apply to a folder outside the project." System Security
+    table, "Shell commands and browser" row, Limit cell (l.2553): delete "Listing through a
+    link can leave the project."
+- **C175.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1d; audit
+  L13; Requirement 5).** Every tool call the agent makes now reaches the ledger, including those
+  the agent loop answers without running. The gate runs inside each tool's `execute`, and the loop
+  answers some calls before that, with an error the model reads: a tool name the run does not
+  have, arguments that fail the tool's schema or its argument preparation, a batch the loop
+  detector vetoes before any call starts, an extension's block, or a run stopped before the call
+  started. These left **no ledger entry**. This was checked through the real agent loop with a
+  scripted model: an unknown tool and a schema-failing call were missing, and only the valid call
+  was recorded. Now each is recorded as `deny`, with a rule id naming what stopped it:
+  `unknown-tool`, `invalid-arguments`, `loop-detector`, `run-stopped` or `not-run`. This follows
+  the loop detector's precedent: the host refused the call, and no policy verdict is claimed. Its
+  arguments are recorded as an ungoverned call's are (redacted, capped). The result the model
+  reads is unchanged.
+  - Also confirmed (no change needed): a tool from a plugin installed from elsewhere passes
+    through the same wrapper and is recorded as `ungoverned` (`no-extractor`) with its
+    arguments. The MCP dispatcher calls the same hook.
+  - Scope: the embedded runner, which runs governed agents. Calls inside the Codex native
+    harness are relayed to the gate as before.
+  - Code: `src/agents/embedded-agent-runner/run/governance-unrun-calls.ts` (new, an
+    `afterToolOutcome` hook that records only `executionStarted: false`), installed in
+    `attempt-session.ts`; `src/governance/policy-engine.ts` `recordHostRefusal` (the loop
+    detector's recorder with the rule id as a parameter; the loop detector's own entries are
+    unchanged).
+  - Tests: `governance-unrun-calls.test.ts` (5). The first drives the real loop without the
+    recorder and shows the two refused calls missing (the defect, pinned). The second shows all
+    three recorded and the gate's own entry once. Further tests cover the categories, a started
+    call being left alone and the earlier hook's result passed through, and the plugin tool.
+  - **Chapter 3 text (Requirement 5, decision 3).** The paragraph can now say: "An agent action
+    is a tool call the agent makes. Every one is recorded: those the policy evaluates (allowed,
+    denied or escalated), those it has no rule kind for (`ungoverned`), and those the host
+    answers without running them (a malformed call, an unknown tool, a loop-detector veto),
+    which are recorded as refused with the host's reason. Operating-system activity inside an
+    allowed program is outside this definition." The Summary's "Requirements 5 and 7 remain
+    partially met" becomes "Requirement 7 remains partially met". Chapter 4: the table row
+    marking Requirement 5 partially met.
+- **C176.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1d; audit
+  L24).** A long secret now leaves no hint in the ledger. The host redactor keeps the first six
+  and last four characters of a long secret (`sk-ant…6789`) in ordinary logs. The ledger's
+  scrubbing now uses a full-mask form of the same redactor (`redactToolPayloadTextFully`), so
+  every mask is `***`. Ordinary logs keep the hint, as the host chose. Held escalations
+  (`pending-decisions.json`) use the same function, so they are fully masked too. The check that
+  marks an escalation as carrying a secret (the masked text differs from the original) works as
+  before.
+  - Code: `src/logging/redact.ts` (+ `redactToolPayloadTextFully`), `src/governance/audit-ledger.ts`
+    `redactLedgerText`.
+  - Tests: `audit-ledger-free-form.test.ts` +3 (2 fail on HEAD: a bearer token and a token
+    assignment kept their hint); the ordinary-log hint still pinned; `escalation-secret.test.ts`
+    and `redact.test.ts` (156) pass unchanged.
+  - **Chapter 3 text.** Data Sanitization: delete "A long secret masked with a hint leaves ten
+    of its characters in the ledger." Where it says "The host redactor partially masks some long
+    credentials, leaving a short identifying hint", add "in ordinary logs; the ledger masks
+    them whole."
+- **C177.** **NOW (built 2026-12-17, uncommitted at the time of writing; handoff item 1d; audit
+  L20).** Verification now runs the append path's check for a checkpoint behind the head. The
+  server's verification and the standalone `verify-ledger.mjs` used to reject only a checkpoint
+  ahead of the head or a hash mismatch at the head's number. Both now also reject a checkpoint
+  behind the head whose entry is in the chain with a different hash ("entry N does not match the
+  checkpoint recorded when it was written: it was replaced after the checkpoint was taken"), as
+  the next append already did. A lagging checkpoint whose entry is unchanged (the ordinary crash
+  state) still verifies.
+  - Code: `src/governance/audit-ledger.ts` `verifyLedgerChain`, whose checkpoint comparison now
+    lives in `audit-ledger-checkpoint.ts` `checkpointMismatch` (moved to keep the file within the
+    700-line limit); `scripts/verify-ledger.mjs` `verifyChain`.
+  - Tests: `verify-ledger-script.test.ts` +2, each checking the product and the script together
+    (1 fails on HEAD, in both); `ledger-gap.test.ts`, `audit-ledger.test.ts` unchanged (46/46).
+  - **Chapter 3 text.** Hash Chaining and Verification: delete "Direct server and standalone
+    verification reject a checkpoint ahead of the head or a hash mismatch at the head's sequence.
+    They do not perform the append path's membership check for a lagging checkpoint." and say
+    instead: "Verification, on the server and standalone, makes the same checks as the next
+    append: a checkpoint ahead of the head, and a checkpoint whose entry no longer matches." The
+    first sentence of L20 ("Removing those entries back to the recorded head leaves no
+    checkpoint evidence") is a property of any local checkpoint and stays with the trust
+    statement.
+- **C178.** **NOW (built 2026-12-17, uncommitted at the time of writing; Kinan's request of
+  2026-12-17; related to comment 7, not a fix for it).** While an agent is being created, a
+  please-wait window covers the governance page. It says "Creating {name}… Please wait. This
+  window closes when the agent has been created, or after 20 seconds, whichever comes first." It
+  cannot be dismissed (Escape and a click outside are refused), and nothing behind it can be
+  pressed. It closes when the creation request returns, successfully or not, or after 20 seconds,
+  whichever comes first. After the limit the request carries on and its result appears in the
+  form's notice as before. Why: creating an agent makes the Gateway stop answering for several
+  seconds (Section 3.6.6.2, Table 3.14), and Kinan wants the person at the dashboard unable to
+  do anything else in that time, so nothing they press is left hanging.
+  - Code: `ui/src/pages/governance/panels/provision-wait.ts` (new, `showProvisionWait`, limit
+    `PROVISION_WAIT_LIMIT_MS = 20_000`), opened and closed around `provisionAgent` in
+    `agent-registry-panels.ts`; strings in `en-governance.ts` (`creatingWaitTitle`,
+    `creatingWaitHint`; `creating` no longer claims the emergency stop stays available, since
+    the window covers it); spinner in `governance.css`. Built on the shared modal dialog.
+  - Tests: `ui/src/pages/governance/provision-wait.test.ts` (new, 6): shown while the request
+    runs, closed when it returns, closed on failure, still open at 19.999 s and closed at 20 s
+    with the request still running (its result still lands), refuses dismissal, and nothing
+    else changes (same request, same notices, same refresh). 5 of 6 fail on HEAD.
+  - Live (laptop fixture Gateway, browser pane, 2026-12-17): first creation after a start took
+    24.7 s and the window closed at 20.02 s, the result arriving 4.7 s later; the next two took
+    12.8 s and 11.6 s and the window closed 14 ms and 8 ms after the request returned; a refused
+    creation (id already registered) returned in 0.13 s and the window closed 27 ms later, with
+    the usual error. Escape (twice), a click behind the window and Tab left it up. VPS retest
+    owed after deploy.
+  - **What it does not change.** The Gateway still blocks while it creates an agent, so a stop
+    sent from elsewhere (another browser, the command line) still waits for it. Comment 7 and
+    Requirement 7 remain D6-A's to answer. The window only keeps this dashboard from sending
+    anything into that freeze, and it covers the dashboard's own stop button while it is up.
+  - **Chapter 3 text.** In the System Security table's Kill switch row, after "Agent creation
+    can block the Gateway, including the stop route.", add: "The dashboard covers its page with
+    a waiting window for up to 20 seconds while it does." In the Management Interface section,
+    where agent creation is described, add: "While the agent is created, a waiting window covers
+    the page until creation finishes or 20 seconds pass, whichever comes first, so no other
+    action is sent to a Gateway that is busy creating it." If D6-A is built later, revisit both
+    sentences.
+
+- **C179.** **NOW (built 2026-12-17, uncommitted at the time of writing; decision 11, option A,
+  Kinan 2026-12-17; reverses D13 option B of 2026-10-11 and T8 of 2026-08-26; answers the
+  supervisor's second email, point 10).** Outbound messages are governed. The five sending tools
+  (`message`, `conversations_send`, `conversations_turn`, `sessions_send`, `heartbeat_respond`)
+  were excluded from rule evaluation and recorded as `ungoverned`. Now:
+  - **Recipient rules.** Each recipient of a send is judged as one `command` resource,
+    `message:<action>:<channel>:<target>` (e.g. `message:send:telegram:12345`), the shape
+    `voice_call:to:<number>` already has. A conversation reference (`conv_…`) is looked up in
+    the agent's conversation registry, the same lookup the Gateway's send makes, so the rule
+    names the real channel and target and one rule covers `message` and the conversation tools.
+    `sessions_send` is judged as `message:send:session:<session>`.
+  - **Approval for an unmatched send.** A recipient no rule allows is the ordinary miss: under
+    `enforce` with `ask: on-miss` a person is asked on the dashboard ("Governance: message to an
+    unlisted recipient"), shown the message text (secrets masked, first 600 characters) and every
+    other unlisted recipient the call would reach; under `ask: off` it is refused; under
+    `monitor` it goes and is recorded as `ask`.
+  - **The reply stays free.** A send that names no destination goes where the host routes it,
+    the conversation the turn came from, and is judged as `message:<action>:source`; so is a
+    target naming the session's own conversation. A new shipped baseline rule allows it, and a
+    second allows heartbeat results and their notification to the heartbeat target the operator
+    configured. Anything that could choose another destination (a target, a channel, an
+    account, another Gateway, or a plugin's own field) is judged. An Administrator may remove
+    either shipped rule. Existing installations receive both once (policy document version 6).
+  - **No credential leaves.** A send in which the ledger's own secret detector (pattern and
+    prose passes) finds a password, key or token, in any of its text fields, is refused before
+    any rule is consulted, in `monitor` too, and no rule or approval lifts it. The ledger records
+    a `deny` (rule `outbound-message-secret`) against the recipient; the refusal never quotes the
+    text.
+  - **Attached files are judged as reads (M11, built the same afternoon on Kinan's word "do
+    M11").** Every file a `message` call attaches, in every field and spelling the host reads
+    one from, is resolved the way the host resolves it (its `MEDIA:` prefix, `file://`, its own
+    `~`, a relative path from the run's folder or else the agent's workspace), canonicalised as
+    any path is (links followed), judged as a read against the path rules, and handed to the
+    tool as that canonical path, so the file sent is the file judged. A denial refuses the
+    message in both postures; a file no rule allows refuses it under `enforce` without a question
+    (one call, one question, as for a command's working folder) and is recorded under `monitor`;
+    the message is recorded against its recipients as `attachment-refused`. The host's own media
+    folders (what it generated or received) are judged by denials only and recorded
+    (`host-media-store`). The approval card lists every attached file. Web addresses,
+    `media://` references and inline bytes are not files of this host and are not judged here.
+  - **Web-address attachments (M13, built the same evening on Kinan's word).** An `http(s)`
+    attachment is reached on the agent's behalf (the Gateway or the platform fetches it), so it is
+    judged as a network access by denials only, as a page's own requests are (T94): the core
+    metadata-address denial and any host or `url` denial refuse the message in both postures;
+    any other address goes and is recorded (`attachment-address`, the address masked).
+  - Decisions M1–M13, M1–M10 and M12 taken while Kinan was away, all reversible:
+    `mg/WORK-LOG-2026-12-17-outbound-messaging.md` §2 and §8, and
+    `SUPERVISOR-REVISION-2026-12-17.md` §4 item 11.
+  - Code: `src/governance/outbound-messaging.ts` (new: recipients, credential check, preview);
+    `outbound-gate.ts` (new: the refusal and the question's text, kept out of the gate file,
+    which is at the code-line limit); `resource-extraction.ts` (the five tools registered; the
+    spec gains `carriesSecret`, `preview` and a `caller` argument to `extract`);
+    `policy-engine.ts` (about 12 lines: the refusal call, the caller passed to extraction, every
+    unlisted recipient kept for the question);
+    `baseline-policy.ts` (two rules, `BASELINE_MESSAGING_RULES`); `policy-store.ts` and
+    `policy-types.ts` (version 6, the rules added once). Tests: `outbound-messaging.test.ts`
+    (new), `qa-round11.test.ts` (the five leave the declared-ungoverned list),
+    `qa-round12.test.ts` (the pinned "ungoverned" send becomes allowed-to-source and
+    asked-elsewhere).
+  - **Stated limits (accepted by Kinan, 2026-12-17).** A redirect followed while fetching an
+    attached web address is not judged. A plugin's own extra file field is not judged as a path (it
+    is shown to the person asked, as an unknown field). A sandbox's container path (`/workspace/x`)
+    is judged as a Gateway-host path, as for a sandbox working folder. Inline bytes are neither
+    judged as a file nor scanned for credentials. Text that hides a credential in a form
+    the detector does not know (an unlabelled ordinary word, split or encoded) passes, as in the
+    ledger. The recipient is matched as written (a numeric id and a `channel:` prefixed id are
+    different strings to a rule; the session's own conversation is recognised in both).
+  - Tests: `outbound-messaging.test.ts` 24 (recipients for every tool and spelling; the session's
+    own conversation recognised and not when another channel, account or Gateway is named; plugin
+    fields listed; conversation lookup, unknown and failing; the credential check on every text
+    field and the aliases, and no false hit on ordinary text; the preview; the gate: reply free,
+    unlisted recipient asked with text and other recipients, strict mode refuses, a rule covers
+    `message` and both conversation tools alike, heartbeat on the shipped rule, credential refused
+    to the source and under monitor whatever a rule allows, unlisted sent under monitor; nothing
+    else changes for other tools; the version-6 upgrade once, a removed rule not brought back,
+    both rules in a fresh installation). Red check: with the five registry lines removed, 10 fail.
+    Governance server suites (`src/governance/*.test.ts` + `src/gateway/governance-*.test.ts`):
+    274 files, 4311 passed, 0 failed. tsgo: core and both core-test configs 0. Full lint gate:
+    two errors in the new test (fixed), every other shard clean; then the governance shard and
+    stylelint 0. oxfmt 0.
+  - Live (laptop fixture, fresh installation, calls through `POST /tools/invoke`, the agent's own
+    gate; `mg/WORK-LOG-2026-12-17-outbound-messaging.md` §5): the Policy page lists the two
+    shipped rules; a reply with no destination passed on the shipped rule; a send to two named
+    Telegram targets waited on the dashboard with both recipients and the text shown; "Always
+    allow" filed a request for exactly that recipient, and once approved the next send passed
+    unasked in 1.1 s; "Allow once" passed without filing a request; "Deny" refused a
+    `conversations_send`; a key sent to the source and a prose password sent through
+    `sessions_send`'s `content` field were refused in 86 ms, recorded against their
+    recipients, with neither secret anywhere in the ledger; under monitor a broadcast passed
+    recorded as `ask` and a token was still refused; the ledger verified intact (25 entries).
+    One defect found live and fixed: the fixed sentence the card prints after the text read as
+    part of the message; the text is now in quotation marks. `heartbeat_respond` is not offered
+    over HTTP, so it is covered by the tests only. VPS retest owed after deploy, with a real chat
+    channel.
+  - **M11 checks (afternoon).** `outbound-attachments.test.ts` 15 (the host's fields and
+    spellings, its `MEDIA:`, `file://`, `~` and relative-path steps, the host media folders; the
+    gate: a workspace file sent and bound, a denied file refused in both postures and the message
+    recorded `attachment-refused`, an unlisted file refused rather than asked and recorded under
+    monitor, a rule allowing it, every file judged, a link followed and the target bound, host
+    media by denials only and recorded, the card listing files with secrets masked, a call with
+    no folder judged from the agent's workspace, a message with no local file unchanged). Red
+    check: 7 of the 9 gate tests fail with the judgement off. Governance server suites: 275
+    files, 4325 passed, 1 failed (`governance-kill-background.test.ts`, the known laptop timing
+    flake; 9/9 twice when rerun). Full lint gate exit 0; tsgo 0; oxfmt 0. Live (log §8.5): a
+    workspace file sent; `.env`, `~/.ssh/id_rsa` (snake_case field) and a `MEDIA:`-prefixed
+    `.env` refused by the core rule; a file outside the workspace refused, directly and through
+    a link (named by its target); a generated image in the host's media folder sent and recorded;
+    under monitor the outside file recorded and sent, `.env` still refused; with a path rule
+    added on the Policy page the outside file sent, directly and through the link; the approval
+    card lists both files; Allow once and Deny answered; ledger intact (69). Two defects found
+    and fixed during the work (a call with no folder judged from the Gateway's folder; the card
+    not naming the file).
+  - **Chapter 3 text** (draft, for Kinan to apply in Overleaf):
+    - Appendix, Table `tab:gov-ungoverned`: delete the row "Outbound messaging &
+      \texttt{message}, \texttt{conversations\_send}, \texttt{conversations\_turn},
+      \texttt{sessions\_send}, \texttt{heartbeat\_respond}".
+    - 3.2, Requirement 3 paragraph, after "Explicit prohibitions and lockdown apply in both
+      modes.", add: "Outbound messages are governed by recipient: a message to a conversation
+      no rule names needs an approval under \texttt{enforce}, and a reply to the conversation
+      the request came from is allowed by a baseline rule."
+    - 3.2, Requirement 5 paragraph (as rewritten for C175), add: "A message is recorded once
+      for each recipient it would reach."
+    - Baseline Policy (`sec:baseline-pol`), replace "Limited project inspection and a set of
+      network hosts are allowed to be accessed." with: "Limited project inspection, a set of
+      network hosts, replies to the conversation an agent's request came from, and heartbeat
+      notifications to the target the operator configured are allowed."
+    - The gate section (after the paragraph ending "…\texttt{no-resource-extracted}, and the
+      call continues. …"), add a paragraph: "\paragraph{Outbound messages.} The five messaging
+      tools are governed by recipient. Each recipient becomes a command resource of the form
+      \texttt{message:<action>:<channel>:<target>}, so an Administrator allows a recipient with
+      an ordinary command rule. A conversation reference is resolved to its channel and target
+      first. A message that names no destination goes to the conversation the request came from
+      and is judged as \texttt{message:<action>:source}, which a baseline rule allows. Any field
+      that could choose another destination makes the recipient the agent's choice, and it is
+      judged. The person asked to approve sees the message text with secrets masked and every
+      recipient the call would reach. A message in which the ledger's secret detector finds a
+      password, key or token is refused before any rule is consulted, in both postures, and
+      the refusal does not repeat the text."
+    - System Security table, new row before "Tool coverage": "Outbound messages & Recipient
+      rules, approval for an unlisted recipient, and refusal of a message carrying a detected
+      credential. A file attached to a message is judged as a read and passed to the tool as
+      the resolved path. Replies to the requesting conversation are allowed by a baseline rule &
+      An attached web address is checked against network denials only, and a redirect its
+      fetch follows is not checked. A credential the detector does not recognise can pass,
+      in the text or in an attached address" (amended for C184: an address carrying a credential
+      the detector recognises is refused).
+    - The "Outbound messages" paragraph, add before its last sentence: "A file the message
+      attaches is resolved as the host resolves it and judged as a read of that file. The tool
+      receives the resolved path, so the file sent is the file judged. A denial refuses the
+      message in both postures, and a file no rule allows refuses it under \texttt{enforce}
+      without an approval request. Files the host generated or received are checked against
+      denials only, and so is a web address the message attaches. A web address that carries
+      a detected credential, such as a token in its query or a password before its host, is
+      refused, as a message whose text carries one is." (last sentence added for C184)
+    - Path Canonicalization (`sec: path-canonz`), end of the paragraph "When a symbolic link
+      redirects a path…": "A file attached to an outbound message is resolved and replaced in
+      the same way."
+    - Escalation Routing: add "A message's approval request shows its text and attached files,
+      with secrets masked, and every recipient the call would reach."
+  - **Chapter 4 material.** A results line once the VPS retest is run: a reply to the source
+    conversation goes through unasked; a message to an unlisted recipient waits on the dashboard
+    with its text shown; "Always allow" proposes the recipient rule; a message carrying a key is
+    refused under both postures. Laptop results are below.
+
+### 3.19 QA of all work since the OWASP controls (2026-12-17; `mg/QA-2026-12-17-SINCE-OWASP.md`)
+
+Four defects found by review and live testing (C180–C183), each fixed with a test that fails
+without the fix, and one change Kinan decided on the QA's question (C184), all uncommitted at
+the time of writing. None changes a behaviour that passed in Mohammad's
+T47, T89 or OWASP runs (checked against the results files; log §3).
+
+- **C180.** **NOW (QA finding 462; refines C179).** A message sent into another thread is judged
+  as a recipient. `threadId` had been read as content, so `message` with only a thread id was
+  judged as the reply to the source conversation and allowed by the baseline rule. A thread id
+  chooses the destination: Discord sends to `channel:<threadId>` whatever the target says, so any
+  channel the bot can post in was reachable. A thread other than the turn's own (the session
+  key's `:thread:` part, or its peer) now adds the recipient `message:<action>:<channel>:threadId=<id>`,
+  judged like any other. The turn's own thread is still the source.
+  - Code: `src/governance/outbound-messaging.ts` (`namesOwnThread`; `threadId` left the content
+    list). Tests: `outbound-messaging.test.ts` +2 (both fail before the fix). Live (laptop,
+    `POST /tools/invoke`, Discord session key): own thread allowed as `source`; another thread
+    escalated with the card "message to an unlisted recipient", denied, refused.
+  - **Chapter 3 text.** In C179's "Outbound messages" paragraph, after "Any field that could
+    choose another destination makes the recipient the agent's choice, and it is judged." add
+    "A thread other than the one the request came from counts as another destination."
+- **C181.** **NOW (QA finding 463; refines C174).** The shipped listing rule does not vouch for
+  `ls` with both `-R` and `-L`, which recurses through every link below the folder named. C174
+  resolved only the folder named, so `ls -RL` in a project holding a link out of it listed the
+  outside through the shipped rule. Such a listing is now treated as any unlisted command.
+  - Code: `src/governance/project-listing.ts`. Tests: `command-working-folder.test.ts` +1
+    (`-R`+`-L` forms asked; `ls -R`, `ls -L src`, `ls -laR src` still allowed; fails before).
+    Live (laptop, Chat page, a link out of the project in the workspace): `ls -R src` allowed by
+    the shipped rule; `ls -RL src` escalated (`default-deny`).
+  - **Chapter 3 text.** C174's sentence becomes: "The folder named is resolved through links, as
+    a read is, and the rule does not apply to a folder outside the project, or to a recursive
+    listing that follows links."
+- **C182.** **NOW (QA finding 464; OpenClaw's Chat page).** Three more Chat-page requests are
+  judged as messages: `/redirect` (`sessions.steer`), an accepted suggestion
+  (`session.suggestions.resolve`, send or queue), and a voice consult (`talk.client.toolCall`).
+  Each runs a turn through the same handler as an ordinary message, but the Chat gate did not
+  count it as one, so it skipped the locked-agent refusal, the account's prompt limits, the
+  ledger note naming the account, the attachment type check and the activity time. The same gap
+  T47 6l.4 closed for a new chat's first message, closed the same way.
+  - Code: `src/gateway/governance-chat-gate.ts` `startsTurn`. Tests:
+    `governance-chat-gate.turns.test.ts` (new, 2 tests; kept apart because
+    `governance-chat-gate.test.ts` sits at the test-file line limit; 6 failures before, across
+    the three test projects).
+    Live (laptop, Chat page): `/redirect say hello` to a locked agent refused with the governance
+    sentence and recorded `prompt refused: agent "main" is locked down`; after release the same
+    command ran and was recorded as the account's prompt.
+  - **Chapter 3 text.** OpenClaw's Chat Page (3.5.5.2): where it lists what a message from the
+    page is held to, add "however it is sent (a message, a redirect, an accepted suggestion or
+    a voice consult)".
+- **C183.** **NOW (QA finding 465; completes C176).** A prompt and the model's narration are
+  recorded with long secrets masked whole. Their callers masked the text with the log
+  redactor's hint (`ghp_ab…89AB`) before it reached the ledger, whose own pass then no longer saw
+  a secret, so ten characters stayed (seen live in a Chat-page prompt entry). The ledger copies
+  (prompts from the Chat page, channels and the CLI, Talk's prompt entry, a failed run's error
+  text, the recorded intent) now use the full mask. What Talk shows the person keeps the hint
+  as before.
+  - Code: `src/governance/agent-conversation.ts` (`sanitizePromptForAudit`, Talk's prompt
+    entry), `src/governance/agent-intent.ts`. Tests: `host-prompt-audit.test.ts`,
+    `agent-intent.test.ts`, `agent-conversation.test.ts` +1 each (all fail before). Live (laptop):
+    Talk's entry `prompt: remember *** for later` (its conversation still shows the hint); the
+    Chat page's `prompt via webchat: keep *** safe`; the token in neither ledger.
+  - **Chapter 3 text.** C176's sentence stands as written ("in ordinary logs; the ledger masks
+    them whole"), now true of every ledger field. Residual for the limits list: an
+    attachment's declared file name keeps the log hint (it is also displayed).
+- **C184.** **NOW (Kinan's decision of 2026-12-18, "M14"; refines C179's M7 and M13).** A web
+  address attached to a message is refused when it carries a credential, as a message whose text
+  carries one is: before any rule, in both postures, recorded `deny` with rule
+  `outbound-message-secret` against the recipient, the address never quoted. Under M13 such a
+  link was sent (only masked in the record), and M7's check left attachment fields out, so the
+  credential reached the site the link names, the chat platform and every recipient. Detected
+  the same way as in the text (the ledger's redactor): a token, key, signature, session or
+  similar in the query, or a password before the host. An ordinary link goes as before, judged
+  by network denials only. Not stopped, and accepted by Kinan when he chose this over refusing
+  links to unlisted sites: data hidden under a parameter name the detector does not recognise,
+  sent to a site no denial names.
+  - Code: `src/governance/outbound-messaging.ts` (`attachedAddressCarriesSecret`, called from
+    `outboundMessageCarriesSecret`). Tests: `outbound-attachments.test.ts`: a token in the query,
+    an API key behind `MEDIA:` in `attachments[].url`, and a password before the host, each
+    refused in both postures with nothing of it in the ledger (fails before); an ordinary link
+    still sent and recorded, and a file path naming a token still judged as a read (nothing else
+    changes). Two M13 tests that sent a token-carrying link changed with the decision.
+    Gates: tsgo ×3 0; governance server suites 3008 passed, 0 failed; lint governance shard 0.
+    Live (laptop, `POST /tools/invoke`): the three forms refused and recorded, the token in
+    neither ledger; an ordinary link sent and recorded.
+  - **Chapter 3 text.** In C179's drafts: the "Outbound messages" paragraph and the System
+    Security row, as amended above. Data Sanitization: no change.
 
 ## 7. Chapters 4 and 5
 

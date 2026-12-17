@@ -138,6 +138,17 @@ Code changes remove a limitation from the report entirely, which is the best out
 **Decision 2 for the supervisor (and Kinan):** which fixes are worth the time before the
 deadline. Anything not fixed goes to step 5.
 
+**Status 2026-12-18** (all uncommitted at the time of writing; details in
+`DOCUMENTATION-UPDATES.md` §3.18–3.19 and `SUPERVISOR-REVISION-2026-12-17.md` §5 item 4):
+
+- **Fixed:** L24 (C176, completed by C183), L2 (C174, completed by C181), L20 (C177), L4's
+  policy-seal counter (C173), L41 (C172), L13 (checked: it was real; C175). L35's restart
+  reset was already removed by the OWASP work (`4c7fd454a5f`, AM lockout kept across a
+  restart; its 1,000-key bound stays).
+- **Not fixed:** L32, agent creation blocking the stop route (D6-A, decided, profiled, its
+  method waits for Kinan; the C178 waiting window covers only the dashboard); L15 (decision 4:
+  manual step plus the existing warning).
+
 ### Step 5. Move the rest to Chapter 4 (decision 3)
 
 What remains is measurable or scope: M and S items (browser rechecks, filesystem races, secret
