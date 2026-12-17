@@ -14,6 +14,15 @@ import { homedir } from "node:os";
 import { isAbsolute as isAbsolutePath, resolve as resolvePath } from "node:path";
 import { sanitizeWebFetchUrl } from "../infra/net/web-fetch-url.js";
 import { readSnakeCaseParamRaw } from "../param-key.js";
+import {
+  extractConversationRecipient,
+  extractHeartbeatRecipient,
+  extractMessageRecipients,
+  extractSessionRecipient,
+  type GateCaller,
+  outboundMessageCarriesSecret,
+  outboundMessagePreview,
+} from "./outbound-messaging.js";
 import { normalizeGovernedPath } from "./path-normalize.js";
 import type { ResourceKind } from "./policy-types.js";
 import { canonicalUrl } from "./url-rules.js";
@@ -45,7 +54,17 @@ export type GovernedToolSpec = {
     event: ToolCallLike,
     cwd?: string,
     foreignRoots?: readonly string[],
+    /** The gate's agent id and session, for a recipient the parameters alone do not name. */
+    caller?: GateCaller,
   ) => Promise<string[]>;
+  /**
+   * Outbound messages only (decision 11): whether the text carries a credential, which refuses
+   * the call whatever the rules say, and what the person asked to approve is shown of it.
+   */
+  carriesSecret?: (event: ToolCallLike) => boolean;
+  preview?: (event: ToolCallLike) => string;
+  /** `message` only (M11): the files the call attaches are judged as reads, `outbound-gate.ts`. */
+  attachesFiles?: true;
   /**
    * Network tools only (T93): the canonical URL of each extracted resource, in the same
    * order as `extract` returns them, `undefined` where the address has none. `url` rules
@@ -575,6 +594,16 @@ async function extractBrowserControl(event: ToolCallLike): Promise<string[]> {
   return resources;
 }
 
+/** A messaging tool (decision 11): recipients judged as commands, the text checked and shown. */
+function messagingSpec(extract: GovernedToolSpec["extract"]): GovernedToolSpec {
+  return {
+    resourceKind: "command",
+    extract,
+    carriesSecret: outboundMessageCarriesSecret,
+    preview: outboundMessagePreview,
+  };
+}
+
 function urlParams(paramNames: readonly string[]): (event: ToolCallLike) => string[] {
   return (event) =>
     paramNames
@@ -768,6 +797,28 @@ export const GOVERNED_TOOLS: Record<string, GovernedToolSpec> = Object.assign(
     voice_call: { resourceKind: "command", extract: extractVoiceCall },
     firecrawl_scrape: networkSpecFor(urlParams(["url"])),
     tavily_extract: networkSpecFor(urlParams(["urls"])),
+    // ---------------------------------------------------------------------
+    // Outbound messaging (decision 11, option A, Kinan 2026-12-17; until then declared
+    // ungoverned under T8). Parameters read from each tool's own schema:
+    //
+    //   message             src/agents/tools/message-tool.ts `buildRoutingSchema`
+    //                       (action; channel, target, targets, accountId; `to` and
+    //                       `channelId` as upstream's target modes read them,
+    //                       src/infra/outbound/message-action-spec.ts)
+    //   conversations_send, src/agents/tools/conversation-tools.ts
+    //   conversations_turn  (conversationRef, message)
+    //   sessions_send       src/agents/tools/sessions-send-tool.ts
+    //                       (sessionKey, label, agentId, message)
+    //   heartbeat_respond   src/agents/tools/heartbeat-response-tool.ts
+    //                       (notify, notificationText; no recipient)
+    //
+    // See outbound-messaging.ts for the resource shapes and why.
+    // ---------------------------------------------------------------------
+    message: { ...messagingSpec(extractMessageRecipients), attachesFiles: true },
+    conversations_send: messagingSpec(extractConversationRecipient),
+    conversations_turn: messagingSpec(extractConversationRecipient),
+    sessions_send: messagingSpec(extractSessionRecipient),
+    heartbeat_respond: messagingSpec(extractHeartbeatRecipient),
   } satisfies Record<string, GovernedToolSpec>,
 );
 

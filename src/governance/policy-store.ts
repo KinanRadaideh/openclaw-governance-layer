@@ -7,8 +7,8 @@ import { normalizeAgentId } from "../routing/session-key.js";
 import { canonicalAccountName } from "./account-name.js";
 import { ADMIN_ACTIONS, recordAdminAction, type AuditActorInput } from "./admin-audit.js";
 import {
-  BASELINE_NETWORK_RULES,
   BASELINE_RULES,
+  baselineRulesNewerThan,
   coreRules,
   LEGACY_LISTING_RULE,
   NARROWED_LISTING_RULE,
@@ -117,7 +117,6 @@ function policyFromStored(stored: unknown): PolicyDocument {
   // repaired; only one written before T86 D3 (version 3) lacks the baseline hosts.
   const storedVersion = typeof merged.version === "number" ? merged.version : 0;
   const predatesDescriptions = storedVersion < 2;
-  const predatesBaselineHosts = storedVersion < 3;
   const predatesNarrowedListing = storedVersion < 4;
   const loaded: PolicyDocument = {
     ...merged,
@@ -149,11 +148,12 @@ function policyFromStored(stored: unknown): PolicyDocument {
       // that stays inside the project. One an Administrator changed or removed is left alone.
       .map((rule) => (predatesNarrowedListing ? narrowLegacyListing(rule) : rule))
       .filter((rule): rule is PolicyRule => rule !== undefined)
-      // **The baseline hosts reach an installation made before them, once** (T86 D3), as
+      // **The baseline hosts (and since version 6 the messaging rules) reach an installation
+      // made before them, once** (T86 D3), as
       // T70's descriptions did: a document older than version 3 gains each host rule it
       // lacks, and the next write stores version 3, so a host an Administrator removes
       // afterwards stays removed.
-      .concat(predatesBaselineHosts ? missingBaselineHosts(merged.rules) : []),
+      .concat(missingShippedRules(merged.rules, storedVersion)),
     // ------------------------------------------------------------------
     // **Folded, because this list is compared against the id the gate
     // resolves** (finding 202), and that id is always canonical: the host mints
@@ -386,14 +386,18 @@ function narrowLegacyListing<T extends PolicyRule | undefined>(rule: T): T | Pol
     : rule;
 }
 
-/** The baseline host rules a stored rule list does not already hold, by seed id. */
-function missingBaselineHosts(stored: unknown): PolicyRule[] {
+/**
+ * The baseline rules a stored document older than their version does not already hold, by seed
+ * id: the hosts (version 3, T86 D3) and the messaging rules (version 6, decision 11). Added once;
+ * the next write stores the new version, so one an Administrator removes stays removed.
+ */
+function missingShippedRules(stored: unknown, storedVersion: number): PolicyRule[] {
   const ids = new Set(
     (Array.isArray(stored) ? stored : []).map((rule: { id?: unknown }) => rule?.id),
   );
-  return BASELINE_NETWORK_RULES.map((rule) => materialiseSeedRule(rule)).filter(
-    (rule) => !ids.has(rule.id),
-  );
+  return baselineRulesNewerThan(storedVersion)
+    .map((rule) => materialiseSeedRule(rule))
+    .filter((rule) => !ids.has(rule.id));
 }
 
 function materialiseSeedRule(rule: SeedRule): PolicyRule {

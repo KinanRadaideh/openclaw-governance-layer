@@ -1693,6 +1693,25 @@ describe("grouped chat rendering", () => {
     expect(container.querySelector(".chat-working-indicator__tokens")).toBeNull();
   });
 
+  it("says where a governance escalation waits instead of the bare label (L41)", () => {
+    const container = document.createElement("div");
+    const notice =
+      "Waiting for approval on the governance dashboard. An administrator or a user the agent " +
+      "is assigned to answers it there. If nobody answers within about 5 minutes, it is refused.";
+
+    render(
+      renderStreamGroup([{ kind: "reading-indicator", key: "reading", startedAt: 1_000 }], {
+        waitingApproval: true,
+        waitingApprovalNotice: notice,
+      }),
+      container,
+    );
+
+    expect(container.querySelector(".chat-working-indicator__status")?.textContent?.trim()).toBe(
+      notice,
+    );
+  });
+
   it("renders the active plan card inside the working stream group", () => {
     const container = document.createElement("div");
 

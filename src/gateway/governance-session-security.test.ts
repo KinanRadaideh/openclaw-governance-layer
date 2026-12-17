@@ -176,6 +176,22 @@ describe("SM-9 and SM-11: one sign-in at a time", () => {
     expect((await call("whoami", { cookie: first })).status).toBe(401);
   });
 
+  // QA 2026-12-17: the test above signs in to the same account, so SM-11 ends the first session
+  // whatever SM-9 does (the mutation sweep switched SM-9 off and it still passed). A sign-in to
+  // another account, with this one's cookie presented, is ended by SM-9 alone.
+  it("ends a presented cookie of another account, which SM-11 would leave alone", async () => {
+    await createUser(
+      { username: "bob", password: PASSWORD, role: "administrator", groupId: group },
+      "bootstrap",
+    );
+    const alices = tokenOf(await signIn());
+    const bobs = tokenOf(
+      await call("login", { body: { username: "bob", password: PASSWORD }, cookie: alices }),
+    );
+    expect((await call("whoami", { cookie: alices })).status).toBe(401);
+    expect((await call("whoami", { cookie: bobs })).status).toBe(200);
+  });
+
   it("ends the account's other sessions, records how many, and tells the ended one why", async () => {
     const first = tokenOf(await signIn());
     const second = tokenOf(await signIn());

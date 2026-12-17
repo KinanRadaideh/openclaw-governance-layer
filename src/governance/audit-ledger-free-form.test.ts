@@ -9,6 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { redactToolPayloadText } from "../logging/redact.js";
 import { appendLedgerEntry, tailLedger, verifyLedgerChain } from "./audit-ledger.js";
 import { resetLedgerKeyCacheForTests } from "./ledger-key.js";
 import { seedGroupWithAgents } from "./test-group.js";
@@ -76,5 +77,43 @@ describe("the ledger applies the pass before sealing an entry", () => {
     });
     const result = await verifyLedgerChain(groupId);
     expect(result.ok).toBe(true);
+  });
+});
+
+// L24 (2026-12-17): the host redactor keeps a hint of a long secret (its first six and last
+// four characters) in ordinary logs. In the ledger, a record kept for good, it is masked whole.
+describe("a long secret leaves no hint in the ledger (L24)", () => {
+  const BEARER = "sk-ant-api03-QAFAKEfakeFAKEfakeFAKE0123456789";
+  const record = async (resource: string) => {
+    await appendLedgerEntry(groupId, {
+      agentId: "andrew",
+      toolName: "exec",
+      resourceKind: "command",
+      resource,
+      ruleId: "-",
+      decision: "ask",
+    });
+    return (await tailLedger(groupId, 1))[0]?.resource ?? "";
+  };
+
+  it("masks a bearer token whole", async () => {
+    const resource = await record(
+      `curl -H "Authorization: Bearer ${BEARER}" https://api.example.com/x`,
+    );
+    expect(resource).toBe('curl -H "Authorization: Bearer ***" https://api.example.com/x');
+    expect(resource).not.toContain(BEARER.slice(0, 6));
+    expect(resource).not.toContain(BEARER.slice(-4));
+  });
+
+  it("masks a token-shaped assignment whole", async () => {
+    const resource = await record(`OPENAI_API_KEY=${BEARER} node run.js`);
+    expect(resource).not.toContain(BEARER.slice(-4));
+    expect(resource).toContain("***");
+  });
+
+  it("leaves ordinary logs' hint as the host chose it (nothing else changes)", () => {
+    expect(redactToolPayloadText(`Authorization: Bearer ${BEARER}`)).toContain(
+      `${BEARER.slice(0, 6)}…${BEARER.slice(-4)}`,
+    );
   });
 });

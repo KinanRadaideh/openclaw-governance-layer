@@ -89,6 +89,75 @@ describe("the shipped listing rule stays inside the project (T86 D2-A)", () => {
       expect([command, await exec(command)]).not.toEqual([command, "allow"]);
     }
   });
+
+  // L2 (2026-12-17): the text `ls notes` cannot show that `notes` is a link out of the
+  // project; the folder is now resolved as the path rules resolve a read.
+  describe("through a link (L2)", () => {
+    beforeEach(async () => {
+      await symlink(outside, join(workspace, "notes"), "junction");
+      await symlink(join(workspace, "src", "lib"), join(workspace, "lib-link"), "junction");
+    });
+
+    it("does not list a folder outside the project through a link", async () => {
+      for (const command of ["ls notes", "ls -la notes", "ls ./notes", "ls notes/"]) {
+        expect([command, await exec(command)]).toEqual([command, "ask"]);
+      }
+      const entry = (await tailLedger(group, 1))[0];
+      expect(entry).toMatchObject({
+        resource: "ls notes/",
+        decision: "ask",
+        ruleId: "default-deny",
+      });
+    });
+
+    it("refuses it outright under the strict ask setting, like any unlisted command", async () => {
+      const doc = await loadPolicy(group);
+      doc.ask = "off";
+      await savePolicy(group, doc);
+      expect(await exec("ls notes")).toBe("block");
+    });
+
+    it("judges a relative folder from the folder the command runs in", async () => {
+      expect(await exec("ls ../notes", { workdir: join(workspace, "src") })).not.toBe("allow");
+      expect(await exec("ls lib", { workdir: join(workspace, "src") })).toBe("allow");
+    });
+
+    // QA 2026-12-17 (finding 463): `-R` with `-L` recurses through every link below the folder
+    // named (`notes` here is reached from the project root), which resolving that one folder
+    // cannot see. The shipped rule no longer vouches for such a listing.
+    it("does not vouch for a recursive listing that follows links", async () => {
+      for (const command of ["ls -RL", "ls -RL src", "ls -LR .", "ls -laRL src"]) {
+        expect([command, await exec(command)]).toEqual([command, "ask"]);
+      }
+      for (const command of ["ls -R", "ls -R src", "ls -L src", "ls -laR src"]) {
+        expect([command, await exec(command)]).toEqual([command, "allow"]);
+      }
+    });
+
+    it("still lists a link that stays inside the project", async () => {
+      expect(await exec("ls lib-link")).toBe("allow");
+      expect(await exec("ls -la lib-link")).toBe("allow");
+    });
+
+    it("still lists the project and a folder that does not exist yet (nothing else changes)", async () => {
+      for (const command of ["ls", "ls src", "ls -la src/lib", "ls not-there-yet"]) {
+        expect([command, await exec(command)]).toEqual([command, "allow"]);
+      }
+    });
+
+    it("leaves an Administrator's own listing rule meaning what it says", async () => {
+      await addRule(
+        group,
+        {
+          description: "the notes link, deliberately",
+          resourceKind: "command",
+          pattern: "^ls notes$",
+        },
+        ACTOR,
+      );
+      expect(await exec("ls notes")).toBe("allow");
+    });
+  });
 });
 
 describe("the folder a command runs in is judged as a path read (T86 D2-A)", () => {

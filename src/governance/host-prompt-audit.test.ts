@@ -176,6 +176,21 @@ describe("recording a prompt that arrived outside the dashboard (T57)", () => {
     const entry = (await promptEntries())[0];
     expect(entry?.resource).not.toContain("sk-live-abcdef1234567890abcdef");
   });
+
+  // QA 2026-12-17 (finding 465): C176 masks a long secret whole in the ledger, but this text was
+  // masked first with the log redactor's hint ("ghp_ab…89AB"), which the ledger's pass no longer
+  // recognises, so ten characters of the token stayed in the entry (seen live on the Chat page).
+  it("keeps no part of a long secret in the entry, not even the log redactor's hint", async () => {
+    await recordHostPrompt({
+      agentId: AGENT,
+      message: "run echo ghp_abcdefghijklmnopqrstuvwxyz0123456789AB for me",
+      channel: "webchat",
+    });
+    const resource = (await promptEntries())[0]?.resource ?? "";
+    expect(resource).toContain("***");
+    expect(resource).not.toContain("ghp_ab");
+    expect(resource).not.toContain("89AB");
+  });
 });
 
 // ---------------------------------------------------------------------------

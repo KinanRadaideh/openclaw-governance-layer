@@ -40,6 +40,7 @@ import {
   lockedAncestorRefusal,
   lockedLineageUnknownRefusal,
 } from "./lockdown-wording.js";
+import { escalationText, judgeOutboundMessage } from "./outbound-gate.js";
 import { resolveGovernedPath, resolveGovernedPathForms } from "./path-normalize.js";
 import { INSTALLATION_LEDGER_GROUP, isUnconfiguredTestRun } from "./paths.js";
 import { escapeRegExp } from "./pattern-match.js";
@@ -53,6 +54,7 @@ import {
   type ResourceKind,
   resolveAskMode,
 } from "./policy-types.js";
+import { isShippedProjectListingRule, listingLeavesProject } from "./project-listing.js";
 import {
   commandWorkingFolder,
   type GovernedToolSpec,
@@ -310,6 +312,22 @@ export async function recordLoopDetectorBlock(input: {
   sessionKey?: string;
   reason: string;
 }): Promise<void> {
+  await recordHostRefusal({ ...input, ruleId: "loop-detector" });
+}
+
+/**
+ * Records a tool call the host answered without running it, so the gate never saw it
+ * (audit L13, 2026-12-17): `ruleId` names what stopped it (`loop-detector`,
+ * `invalid-arguments`, `unknown-tool`, `run-stopped`, `not-run`). As
+ * `recordLoopDetectorBlock`: recorded as `deny`, never as a policy verdict, and never throws.
+ */
+export async function recordHostRefusal(input: {
+  toolName: string;
+  params: Record<string, unknown>;
+  agentId?: string;
+  sessionKey?: string;
+  ruleId: string;
+}): Promise<void> {
   try {
     // The loop detector fires on a call the gate never judged, so it has no
     // group in hand and has to resolve one the same way the gate does (M5).
@@ -333,7 +351,7 @@ export async function recordLoopDetectorBlock(input: {
       toolName: input.toolName,
       resourceKind: spec?.resourceKind ?? "unknown",
       resource: summarizeUngovernedParams(input.params),
-      ruleId: "loop-detector",
+      ruleId: input.ruleId,
       decision: "deny",
     });
   } catch {
@@ -922,6 +940,18 @@ export async function evaluateGovernancePolicy(
     return undefined;
   }
 
+  // A message carrying a credential is refused before any rule, as a core denial is, and in
+  // monitor too (decision 11): no rule or approval may send a password, key or token out. Each
+  // file it attaches is then judged as a read, and handed on as the path judged (M11).
+  const caller = { agentId, sessionKey: ctx.sessionKey };
+  const gate = evaluateGovernancePolicy;
+  const outbound = part
+    ? undefined
+    : await judgeOutboundMessage({ groupId, spec, event, ctx, caller, callFields, gate });
+  if (outbound && "block" in outbound) {
+    return outbound;
+  }
+
   // ---------------------------------------------------------------------
   // **The folder a command runs in is judged first, as a read of that folder** (T86 D2-A,
   // Kinan, 2026-10-11). A command was judged as text only, so an allowed `pwd` or `git log`
@@ -987,9 +1017,10 @@ export async function evaluateGovernancePolicy(
   // Other agents' workspaces nested inside this one, which are not this agent's
   // project however they are spelled (finding 385). Paths only.
   const foreignRoots = spec.resourceKind === "path" ? nestedAgentWorkspaceRoots(ctx.agentId) : [];
-  const paramBinding = await resolveGovernedParamBinding(event, spec, ctx.cwd, foreignRoots);
+  const paramBinding =
+    outbound?.params ?? (await resolveGovernedParamBinding(event, spec, ctx.cwd, foreignRoots));
   const judgedEvent = paramBinding ? { ...event, params: paramBinding } : event;
-  const resources = await spec.extract(judgedEvent, ctx.cwd, foreignRoots);
+  const resources = await spec.extract(judgedEvent, ctx.cwd, foreignRoots, caller);
   // **Both spellings of every path resource, matched against; one of them
   // recorded** (finding 253).
   //
@@ -1175,11 +1206,24 @@ export async function evaluateGovernancePolicy(
   // requirement and hides the full blast radius of a multi-path edit.
   let firstMiss: string | undefined;
   let firstMissUrl: string | undefined;
+  const misses: string[] = [];
   // A miss is refused under the strict ask setting, and always for a part of a call judged
   // on its own (the folder a command runs in, T86 D2-A).
   const refusesMiss = askMode === "off" || part !== undefined;
+  // The shipped listing rule vouches only for a folder inside the project, links followed (L2).
+  const leavesProject = await Promise.all(
+    resources.map((resource) =>
+      spec.resourceKind === "command" && !part
+        ? listingLeavesProject(resource, ctx.cwd, workingFolder)
+        : Promise.resolve(false),
+    ),
+  );
   for (const [index, resource] of resources.entries()) {
-    const matched = activeRules.find((rule) => matches(rule, index, resource));
+    const matched = activeRules.find(
+      (rule) =>
+        matches(rule, index, resource) &&
+        !(leavesProject[index] && isShippedProjectListingRule(rule)),
+    );
     // The recorded decision is always what the policy actually concluded.
     // Monitor mode changes whether we *act* on it, never what we write down,
     // a dry run whose log says "ask" when the rule says "deny" would make the
@@ -1198,7 +1242,8 @@ export async function evaluateGovernancePolicy(
       decision,
     });
 
-    if (!matched && firstMiss === undefined) {
+    // Every miss is kept for the question (decision 11); the first is the one asked about.
+    if (!matched && misses.push(resource) === 1) {
       firstMiss = resource;
       firstMissUrl = urls[index];
     }
@@ -1273,13 +1318,15 @@ export async function evaluateGovernancePolicy(
       ? foreignFolderTarget(holder, resource)
       : `${spec.resourceKind} "${resource}"` +
         (firstMissUrl ? ` (${maskUrlForRecord(firstMissUrl)})` : "");
-    const actionDescription = escalationQuestion(agentId ?? "unknown", event.toolName, target);
+    // A message adds every recipient the answer releases, its files and its text (decision 11).
+    const question = escalationQuestion(agentId ?? "unknown", event.toolName, target);
+    const { title, text: actionDescription } = escalationText(spec, judgedEvent, question, misses);
     return {
       requireApproval: {
         // The dashboard answers every escalation the gate raises, from any channel (T86 D7):
         // this marks it as the gate's, see `approval-origin.ts`.
         pluginId: GOVERNANCE_APPROVAL_PLUGIN_ID,
-        title: `Governance: unlisted ${spec.resourceKind}`,
+        title,
         description: `${truncateUtf16Safe(actionDescription, PLUGIN_APPROVAL_DESCRIPTION_MAX_LENGTH - explanation.length - 1)} ${explanation}`,
         detail: truncatePluginApprovalDetail(actionDescription),
         severity: "warning",

@@ -148,6 +148,19 @@ describe("holding the intent between the model speaking and the tool running", (
     expect(readAgentIntent("agent:a:main")).not.toContain("s3cr3tP4ss");
   });
 
+  // QA 2026-12-17 (finding 465): the intent goes only into the ledger, where C176 masks a long
+  // secret whole; masked here with the log redactor's hint, ten of its characters survived.
+  it("keeps no part of a long secret, not even the log redactor's hint", () => {
+    recordAgentIntent({
+      sessionKey: "agent:a:main",
+      assistantTexts: ["Using ghp_abcdefghijklmnopqrstuvwxyz0123456789AB to push."],
+    });
+    const intent = readAgentIntent("agent:a:main") ?? "";
+    expect(intent).toContain("***");
+    expect(intent).not.toContain("ghp_ab");
+    expect(intent).not.toContain("89AB");
+  });
+
   it("drops the oldest session rather than growing without bound", () => {
     // Round four's lesson: agent-influenced text with no size bound is a
     // disk-fill vector. Here it is memory, and the bound is the live set of

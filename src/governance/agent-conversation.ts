@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto";
 // the property that makes this safe to add: prompting grants no new capability
 // to the agent, only a new way for an authorised person to ask.
 import { readJsonIfExists } from "../infra/json-files.js";
-import { redactToolPayloadText } from "../logging/redact.js";
+import { redactToolPayloadText, redactToolPayloadTextFully } from "../logging/redact.js";
 import { normalizeAgentId } from "../routing/session-key.js";
 import { canonicalAccountName, encodeAccountSegment } from "./account-name.js";
 import { ADMIN_ACTIONS, recordAdminAction } from "./admin-audit.js";
@@ -214,7 +214,10 @@ function sanitize(value: string, max: number): string {
  * two places with one copy maintained.
  */
 export function sanitizePromptForAudit(value: string): string {
-  return sanitize(value, MAX_PROMPT_LENGTH);
+  // For the ledger only: every secret masked whole, as the ledger masks it (C176). The log
+  // redactor's hint (`ghp_ab…89AB`) is not a secret the ledger's own pass can see, so masking
+  // with it first kept ten characters in the entry (QA 2026-12-17, finding 465).
+  return clamp(redactToolPayloadTextFully(value), MAX_PROMPT_LENGTH);
 }
 
 async function ensureHomeDir(groupId: string): Promise<void> {
@@ -576,9 +579,10 @@ export async function promptAgent(
     action: ADMIN_ACTIONS.agentPrompt,
     agentId: input.agentId,
     subjectId: runId,
+    // The ledger's copy masked whole (finding 465); the conversation keeps `prompt`, as before.
     target: attachmentSummary
-      ? `prompt: ${prompt} | attachments: ${attachmentSummary}`
-      : `prompt: ${prompt}`,
+      ? `prompt: ${sanitizePromptForAudit(message)} | attachments: ${attachmentSummary}`
+      : `prompt: ${sanitizePromptForAudit(message)}`,
   });
   await appendTurn(groupId, input.agentId, input.username, {
     id: randomUUID(),

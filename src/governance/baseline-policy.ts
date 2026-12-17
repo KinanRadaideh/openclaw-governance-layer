@@ -434,6 +434,29 @@ export const BASELINE_RULES: readonly SeedRule[] = Object.freeze([
     pattern: "^(stackoverflow\\.com|duckduckgo\\.com)$",
     description: "Stack Overflow, and DuckDuckGo search",
   },
+  // -------------------------------------------------------------------------
+  // **Outbound messages that need no rule** (decision 11, Kinan 2026-12-17; resources from
+  // `outbound-messaging.ts`). Every other recipient is the agent's choice and is judged: asked
+  // under `enforce`, refused under `ask: off`. A message carrying a credential is refused
+  // before these are consulted. An Administrator may remove either rule.
+  // -------------------------------------------------------------------------
+  {
+    resourceKind: "command",
+    effect: "allow",
+    tier: "baseline",
+    // The reply to the person who wrote in: a call naming no destination, or the session's own
+    // conversation, goes where the host routes it (the T8 reason messaging was left open).
+    pattern: "^message:[A-Za-z-]{1,40}:source$",
+    description: "Replies to the conversation the agent's turn came from",
+  },
+  {
+    resourceKind: "command",
+    effect: "allow",
+    tier: "baseline",
+    pattern: "^message:(send|record):heartbeat:configured$",
+    description:
+      "Heartbeat results, and notifications to the heartbeat target the operator configured",
+  },
 ]);
 
 /**
@@ -455,6 +478,19 @@ export const NARROWED_LISTING_RULE: SeedRule = BASELINE_RULES.find((rule) =>
 export const BASELINE_NETWORK_RULES: readonly SeedRule[] = Object.freeze(
   BASELINE_RULES.filter((rule) => rule.resourceKind === "network"),
 );
+
+/** Baseline rules first shipped with policy document version 6 (decision 11). */
+export const BASELINE_MESSAGING_RULES: readonly SeedRule[] = Object.freeze(
+  BASELINE_RULES.filter((rule) => rule.pattern.startsWith("^message:")),
+);
+
+/** The baseline rules shipped after a stored document's version: hosts (3), messaging (6). */
+export function baselineRulesNewerThan(storedVersion: number): readonly SeedRule[] {
+  return [
+    ...(storedVersion < 3 ? BASELINE_NETWORK_RULES : []),
+    ...(storedVersion < 6 ? BASELINE_MESSAGING_RULES : []),
+  ];
+}
 
 /** Escapes a literal for embedding inside a larger pattern. */
 function escapeLiteral(value: string): string {

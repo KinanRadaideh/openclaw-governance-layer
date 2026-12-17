@@ -20,16 +20,23 @@
 // the document together. The chain itself would put an entry in the record for every stop
 // and prune. The seal needs the key, as every ledger entry's does.
 //
+// **The counter survives a restart** (2026-12-17, audit L4). Until then the highest counter
+// seen was held in memory only, so an earlier copy put back, or the file deleted, *and* the
+// Gateway restarted in the same step, went unnoticed. It is now also kept in
+// `policy-seal-counter.json` beside the policy file, sealed under the same key with its own
+// label, and a new process starts from it.
+//
 // **What it does not do**, stated as limits: an agent that reads the ledger key can make a
 // valid seal (the limit `ledger-key.ts` states; supply the key through the environment to
-// narrow it, run tools under a separate account to close it); an earlier copy put back, or
-// the file deleted, *and* the Gateway restarted in the same step, is not noticed, because
-// the counter this process has seen is held in memory.
+// narrow it, run tools under a separate account to close it). Removing or putting back the
+// counter file as well as the policy file, then restarting, is not noticed: the two files
+// are then an earlier state of the installation, which nothing on the same host can tell
+// from the real one (the ledger's checkpoint has the same limit).
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readJsonIfExists } from "../infra/json-files.js";
 import { appendIntegrityAlert, POLICY_FILE_ALERT_ACTION } from "./audit-ledger.js";
 import { LedgerKeyUnusableError, readLedgerKeyIfPresent } from "./ledger-key.js";
-import { policyFilePath } from "./paths.js";
+import { policyFilePath, policySealCounterFilePath } from "./paths.js";
 import { writeGovernanceJson } from "./state-file.js";
 
 /** The seal as stored, the last field of `policy.json`. */
@@ -48,8 +55,23 @@ export type PolicyFileFinding = {
 /** The label keeps this HMAC from ever equalling one the ledger or the witness computes. */
 const SEAL_LABEL = "openclaw-governance-policy-seal\n";
 
-/** The highest write counter seen per policy file, by this process. */
+/** Its own label: a counter file's MAC can never pass as a policy seal, or the reverse. */
+const COUNTER_LABEL = "openclaw-governance-policy-seal-counter\n";
+
+/**
+ * The highest write counter seen per policy file, by this process, starting from the
+ * counter file (see `startFromCounterFile`).
+ */
 const highestSeen = new Map<string, number>();
+
+/** The one read of each policy file's counter file by this process, shared by callers. */
+const counterFileReads = new Map<string, Promise<void>>();
+
+/** Writes of each counter file, one after another, so a later one never lowers it. */
+const counterWrites = new Map<string, Promise<void>>();
+
+/** The counter each counter file was last written with by this process. */
+const counterRecorded = new Map<string, number>();
 
 /** Findings already recorded by this process, per policy file (T73's `reportedFindings`). */
 const reported = new Map<string, Set<string>>();
@@ -63,6 +85,9 @@ const writtenUnsealed = new Map<string, string>();
 /** Test-only: forget what this process has seen, as a restart would. */
 export function resetPolicySealStateForTests(): void {
   highestSeen.clear();
+  counterFileReads.clear();
+  counterWrites.clear();
+  counterRecorded.clear();
   reported.clear();
   writtenUnsealed.clear();
 }
@@ -126,6 +151,77 @@ function raiseSeen(path: string, generation: number): void {
   highestSeen.set(path, Math.max(highestSeen.get(path) ?? 0, generation));
 }
 
+function counterMac(key: Buffer, groupId: string, highest: number): string {
+  return createHmac("sha256", key)
+    .update(COUNTER_LABEL)
+    .update(`${groupId}\n`)
+    .update(`${highest}\n`)
+    .digest("hex");
+}
+
+/**
+ * The first time this process looks at a policy file, it starts from the highest counter
+ * an earlier process recorded. A counter file that is missing, unreadable, or whose MAC
+ * does not match counts as 0: no alert from it, and the next store write replaces it.
+ */
+function startFromCounterFile(groupId: string, key: Buffer): Promise<void> {
+  const path = policyFilePath(groupId);
+  let read = counterFileReads.get(path);
+  if (!read) {
+    read = readCounterFile(groupId, key);
+    counterFileReads.set(path, read);
+  }
+  return read;
+}
+
+async function readCounterFile(groupId: string, key: Buffer): Promise<void> {
+  const path = policyFilePath(groupId);
+  try {
+    const record = await readJsonIfExists<{ highest?: unknown; mac?: unknown }>(
+      policySealCounterFilePath(groupId),
+    );
+    const highest = record?.highest;
+    if (
+      typeof highest === "number" &&
+      Number.isSafeInteger(highest) &&
+      highest > 0 &&
+      typeof record?.mac === "string"
+    ) {
+      const expected = Buffer.from(counterMac(key, groupId, highest), "utf8");
+      const found = Buffer.from(record.mac, "utf8");
+      if (expected.length === found.length && timingSafeEqual(expected, found)) {
+        raiseSeen(path, highest);
+        counterRecorded.set(path, highest);
+      }
+    }
+  } catch {
+    // Unreadable: as missing.
+  }
+}
+
+/**
+ * Records this process's highest counter in the counter file. Writes are queued per file
+ * and each writes the highest at the moment it runs, so the last one holds the maximum.
+ * A failure is swallowed: the policy write it follows has landed (the kill switch writes
+ * policy), and the cost is only this restart protection until the next write.
+ */
+async function recordHighestSeen(groupId: string, key: Buffer): Promise<void> {
+  const path = policyFilePath(groupId);
+  const write = (counterWrites.get(path) ?? Promise.resolve()).then(async () => {
+    const highest = highestSeen.get(path) ?? 0;
+    if (highest > (counterRecorded.get(path) ?? 0)) {
+      await writeGovernanceJson(policySealCounterFilePath(groupId), {
+        highest,
+        mac: counterMac(key, groupId, highest),
+      });
+      counterRecorded.set(path, highest);
+    }
+  });
+  const settled = write.catch(() => {});
+  counterWrites.set(path, settled);
+  await settled;
+}
+
 /** Splits a stored document into its body and its seal, when it is an object at all. */
 function split(stored: unknown): { body: unknown; seal: unknown } {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
@@ -145,13 +241,16 @@ export async function readSealedPolicyFile(
   groupId: string,
 ): Promise<{ stored: unknown; finding?: PolicyFileFinding }> {
   const path = policyFilePath(groupId);
+  const key = await usableKey();
+  if (key) {
+    await startFromCounterFile(groupId, key);
+  }
   // Taken before the read: a write that finishes while this read is under way raises the
   // counter after its rename, so comparing with the value from before cannot mistake the
   // file this read saw for an earlier copy.
   const seenBefore = highestSeen.get(path) ?? 0;
   const stored = await readJsonIfExists<unknown>(path);
   const { body, seal } = split(stored);
-  const key = await usableKey();
   if (!key) {
     return { stored: body };
   }
@@ -170,6 +269,11 @@ export async function readSealedPolicyFile(
     return { stored: body, finding: { kind: "edited", fingerprint } };
   }
   raiseSeen(path, seal.generation);
+  if (seal.generation > (counterRecorded.get(path) ?? 0)) {
+    // A file this process has not recorded yet: the first load after the upgrade that
+    // added the counter file, so a restart before the next store write is covered too.
+    await recordHighestSeen(groupId, key);
+  }
   if (seal.generation < seenBefore) {
     return {
       stored: body,
@@ -203,6 +307,7 @@ export async function writeSealedPolicyFile(groupId: string, doc: object): Promi
     return;
   }
   writtenUnsealed.delete(path);
+  await startFromCounterFile(groupId, key);
   const generation =
     Math.max(highestSeen.get(path) ?? 0, await generationOnDisk(path, groupId, key)) + 1;
   await writeGovernanceJson(path, {
@@ -210,6 +315,7 @@ export async function writeSealedPolicyFile(groupId: string, doc: object): Promi
     seal: { generation, mac: macFor(key, groupId, generation, body) },
   });
   raiseSeen(path, generation);
+  await recordHighestSeen(groupId, key);
 }
 
 /** Whether the file on disk is still the one a finding describes. */

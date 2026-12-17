@@ -67,6 +67,8 @@ export function renderChatWorkingIndicator(
   part: Extract<ChatItem, { kind: "reading-indicator" }>,
   options: {
     waitingApproval?: boolean;
+    /** Where the approval is answered, when not on this page (L41). */
+    waitingApprovalNotice?: string;
     startupPhase?: ChatRunStartupPhase;
     outputTokens?: number | null;
     presentation?: "standalone" | "continuation";
@@ -96,7 +98,7 @@ export function renderChatWorkingIndicator(
           `}
       <span class="chat-working-indicator__status">
         ${waitingApproval
-          ? html`<span>${t("chat.waitingForApproval")}</span>`
+          ? html`<span>${options.waitingApprovalNotice ?? t("chat.waitingForApproval")}</span>`
           : options.startupPhase
             ? html`
                 <span>${startupStatusLabel(options.startupPhase)}</span>

@@ -340,6 +340,43 @@ describe("the standalone verifier agrees with the product", () => {
     expect(stdout, "the direction was inverted, and the wrong one accuses").not.toContain("AHEAD");
   });
 
+  // L20 (2026-12-17): the append path confirms that the entry a lagging checkpoint names is
+  // still in the chain unchanged; the two verifiers now do the same.
+  describe("a checkpoint behind the head (L20)", () => {
+    async function pointCheckpointAt(seq: number, hash?: string): Promise<void> {
+      const lines = (await readFile(ledgerFilePath(group), "utf8")).split("\n").filter(Boolean);
+      const named = lines
+        .map((line) => JSON.parse(line) as { seq: number; hash: string })
+        .find((entry) => entry.seq === seq);
+      const checkpointPath = join(dir, "ledger-checkpoint.json");
+      const file = JSON.parse(await readFile(checkpointPath, "utf8")) as Record<string, unknown>;
+      file[group] = { seq, hash: hash ?? named?.hash, updatedAt: "2026-12-17T00:00:00.000Z" };
+      await writeFile(checkpointPath, JSON.stringify(file));
+    }
+
+    it("calls it BROKEN, in both, when the entry it names was replaced", async () => {
+      await seedEntries(5);
+      await pointCheckpointAt(2, "e".repeat(64));
+      const product = await verifyLedgerChain(group);
+      expect(product.ok).toBe(false);
+      expect(product).toMatchObject({ brokenAtSeq: 2 });
+      expect(product.ok ? "" : product.reason).toContain("replaced after the checkpoint");
+      const { code, stdout } = await runScript();
+      expect(code).not.toBe(0);
+      expect(stdout).toContain("BROKEN");
+      expect(stdout).toContain("replaced after the checkpoint");
+    });
+
+    it("still passes, in both, when the entry it names is there unchanged", async () => {
+      await seedEntries(5);
+      await pointCheckpointAt(2);
+      expect((await verifyLedgerChain(group)).ok).toBe(true);
+      const { code, stdout } = await runScript();
+      expect(code).toBe(0);
+      expect(stdout).toContain("INTACT");
+    });
+  });
+
   it("says it could not check when the supplied key is below the product's floor", async () => {
     // **The product refuses to write under a key this short**
     // (`MIN_SUPPLIED_KEY_LENGTH`, `ledger-key.ts`): a tool call is blocked

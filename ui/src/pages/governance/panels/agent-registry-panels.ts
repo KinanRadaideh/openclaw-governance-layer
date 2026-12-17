@@ -53,6 +53,7 @@ import {
   leftoversClause,
 } from "./agent-delete-choice.ts";
 import { renderAgentEditor, renderEditButton } from "./agent-edit-controls.ts";
+import { showProvisionWait } from "./provision-wait.ts";
 
 export type AgentRegistryDrafts = {
   /** The new agent's name. The host derives an id from it unless one is given. */
@@ -687,6 +688,8 @@ function renderProvisionForm(props: AgentRegistryPanelProps): TemplateResult {
               provisionNotice: t("governance.agents.creating", { name }),
               provisionNoticeWarning: false,
             });
+            // Nothing else on the page until the request returns or 20 s pass (Kinan, 2026-12-17).
+            const endWait = showProvisionWait(name);
             const result = await props
               .api()
               .provisionAgent({
@@ -705,7 +708,8 @@ function renderProvisionForm(props: AgentRegistryPanelProps): TemplateResult {
               .catch((err: unknown) => {
                 props.onDraft({ provisionNotice: "" });
                 throw err;
-              });
+              })
+              .finally(endWait);
             // The notice distinguishes "created and running" from "created,
             // not yet visible". Collapsing them would make the success message
             // a claim the page has not checked. The green tick this project

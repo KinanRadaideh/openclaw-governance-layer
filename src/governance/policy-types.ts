@@ -160,7 +160,8 @@ export type PolicyRule = {
 // 4: the shipped listing rule narrowed to the project (T86 D2-A).
 // 5: rules of kind `url` may be present (T93). Nothing is migrated; the number tells a
 // build that predates `url` rules that the document holds something it cannot judge.
-export const POLICY_DOCUMENT_VERSION = 5;
+// 6: the two baseline messaging rules (decision 11), added once to an older document.
+export const POLICY_DOCUMENT_VERSION = 6;
 
 export type PolicyDocument = {
   version: typeof POLICY_DOCUMENT_VERSION;

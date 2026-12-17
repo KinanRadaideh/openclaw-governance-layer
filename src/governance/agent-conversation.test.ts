@@ -206,6 +206,27 @@ describe("prompting", () => {
     const turns = await readConversation(TEST_GROUP, "agent-a", "kinan");
     expect(JSON.stringify(turns)).not.toContain("SUPERSECRETVALUE12345");
   });
+
+  // QA 2026-12-17 (finding 465): the ledger masks a long secret whole (C176); the prompt entry
+  // was masked first with the log redactor's hint, which then stayed. The conversation shown to
+  // the person keeps the hint, as before (nothing else changes).
+  it("keeps no part of a long secret in the prompt's ledger entry; the conversation is as before", async () => {
+    const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB";
+    await promptAgent(TEST_GROUP, {
+      agentId: "agent-a",
+      username: "kinan",
+      message: `push with ${token}`,
+    });
+    const entry = (await tailLedger(TEST_GROUP, 50)).find(
+      (candidate) => candidate.toolName === ADMIN_ACTIONS.agentPrompt,
+    );
+    expect(entry?.resource).toContain("***");
+    expect(entry?.resource).not.toContain("ghp_ab");
+    expect(entry?.resource).not.toContain("89AB");
+    const turns = await readConversation(TEST_GROUP, "agent-a", "kinan");
+    expect(turns[0]?.body).toContain("ghp_ab");
+    expect(turns[0]?.body).not.toContain(token);
+  });
 });
 
 describe("a locked-down agent", () => {

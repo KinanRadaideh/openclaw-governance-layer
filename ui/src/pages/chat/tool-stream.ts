@@ -397,7 +397,25 @@ export type WaitingApprovalStatus = {
   approvalId: string;
   toolCallId: string | null;
   runId: string;
+  /**
+   * Where the question is answered, when it is not on this page: a governance
+   * escalation waits on the governance dashboard (L41). Its approval is never in this
+   * page's exec queue, so the queue snapshot does not decide whether it still waits.
+   */
+  notice?: string;
 };
+
+/** The sentence to show while a run waits on an approval answered elsewhere. */
+export function waitingApprovalNotice(
+  statuses: ReadonlyMap<string, WaitingApprovalStatus> | undefined,
+): string | undefined {
+  for (const status of statuses?.values() ?? []) {
+    if (status.notice) {
+      return status.notice;
+    }
+  }
+  return undefined;
+}
 
 export function resolveActiveRunOutputTokens(params: {
   localRunId?: string | null;
@@ -469,8 +487,8 @@ export function reconcileWaitingApprovalsFromSnapshot(
   );
   const queuedIds = new Set(matchingApprovals.map((approval) => approval.id));
   let changed = false;
-  for (const approvalId of waiting.keys()) {
-    if (!queuedIds.has(approvalId)) {
+  for (const [approvalId, status] of waiting) {
+    if (!status.notice && !queuedIds.has(approvalId)) {
       waiting.delete(approvalId);
       changed = true;
     }
@@ -789,10 +807,12 @@ function handleLifecycleApprovalEvent(host: ToolStreamHost, payload: AgentEventP
   if (phase === "waiting-approval") {
     const waiting = (host.waitingApprovalStatuses ??= new Map());
     host.waitingApprovalResolvedIds?.delete(approvalId);
+    const notice = toTrimmedString(payload.data?.notice);
     waiting.set(approvalId, {
       approvalId,
       toolCallId: toTrimmedString(payload.data?.toolCallId),
       runId: payload.runId,
+      ...(notice ? { notice } : {}),
     });
     return true;
   }

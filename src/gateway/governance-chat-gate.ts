@@ -108,7 +108,15 @@ export function advertisedGatewayMethods(
 const AGENT_METHOD_PREFIXES = ["chat.", "sessions.", "session.", "talk."];
 const AGENT_METHODS = new Set(["agent", "agent.wait", "agents.list"]);
 /** Methods whose message starts an agent turn. */
-const TURN_METHODS = new Set(["chat.send", "sessions.send", "agent"]);
+// `sessions.steer` (the Chat page's `/redirect`) and `talk.client.toolCall` (a voice consult) run
+// their message through the `chat.send` handler too (QA 2026-12-17, finding 464).
+const TURN_METHODS = new Set([
+  "chat.send",
+  "sessions.send",
+  "sessions.steer",
+  "agent",
+  "talk.client.toolCall",
+]);
 
 /**
  * True when a request starts an answer: a turn method, or `sessions.create` carrying the new
@@ -120,7 +128,16 @@ function startsTurn(method: string, params: unknown): boolean {
   if (TURN_METHODS.has(method)) {
     return true;
   }
-  if (method !== "sessions.create" || !params || typeof params !== "object") {
+  if (!params || typeof params !== "object") {
+    return false;
+  }
+  // Also run through the `chat.send` handler past this gate (QA 2026-12-17, finding 464): an
+  // accepted suggestion, sent or queued (`sessions-suggestions.ts`).
+  if (method === "session.suggestions.resolve") {
+    const resolution = (params as { resolution?: unknown }).resolution;
+    return resolution === "send" || resolution === "queue";
+  }
+  if (method !== "sessions.create") {
     return false;
   }
   const record = params as { message?: unknown; attachments?: unknown };

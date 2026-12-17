@@ -413,6 +413,20 @@ function verifyChain({ entries, key, installationIsKeyed, checkpoint }) {
         why: "the final entry does not match the checkpoint recorded when it was written",
       };
     }
+    // Behind the head: the server's own membership check (L20, 2026-12-17). The entry the
+    // checkpoint names must still be in the chain with the hash recorded for it; a number the
+    // chain skips can only be inside a declared gap, which the gap line already reports.
+    if (checkpoint.seq < lastSeq) {
+      const named = entries.find((entry) => entry.seq === checkpoint.seq);
+      if (named && named.hash !== checkpoint.hash) {
+        return {
+          ok: false,
+          checked,
+          at: checkpoint.seq,
+          why: `entry ${checkpoint.seq} does not match the checkpoint recorded when it was written: it was replaced after the checkpoint was taken`,
+        };
+      }
+    }
   }
   return { ok: true, checked, head: lastEntry, checkpoint, alerts };
 }

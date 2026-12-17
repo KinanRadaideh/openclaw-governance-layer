@@ -894,8 +894,13 @@ export const enGovernance: TranslationMap = {
       registerOwnerLabel: "Who will own {agent} once registered",
       create: "Create agent",
       // Shown while an agent is being created (finding 384): the wait is long and was silent.
-      creating:
-        "Creating {name}. This can take a minute or more; the emergency stop stays available meanwhile.",
+      // No longer says "the emergency stop stays available meanwhile": the please-wait window
+      // below covers the page, stop button included, for up to 20 s (Kinan, 2026-12-17).
+      creating: "Creating {name}. This can take a minute or more.",
+      // The window that covers the page while the agent is created (Kinan, 2026-12-17).
+      creatingWaitTitle: "Creating {name}…",
+      creatingWaitHint:
+        "Please wait. This window closes when the agent has been created, or after {seconds} seconds, whichever comes first.",
       created:
         "Created {id}, and OpenClaw has picked it up. That id is what you use to talk to it, write rules for it, or stop it.",
       // Appended only when the id was already carrying something (T55). Kept to

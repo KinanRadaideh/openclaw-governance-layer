@@ -98,6 +98,35 @@ openclaw-governance-mfa {
   display: block;
 }
 
+/* The please-wait window while an agent is created (Kinan, 2026-12-17). */
+.governance-provision-wait__body {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.governance-provision-wait__spinner {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: governance-provision-wait-spin 800ms linear infinite;
+}
+
+@keyframes governance-provision-wait-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .governance-provision-wait__spinner {
+    animation-duration: 2400ms;
+  }
+}
+
 /* "Your password is incorrect." inside the re-check dialog, which asks again (OWASP row 1.7). */
 .governance-reauth-dialog__error {
   margin: 0 0 0.5rem;

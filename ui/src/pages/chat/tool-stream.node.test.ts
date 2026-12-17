@@ -12,6 +12,7 @@ import {
   reconcileWaitingApprovalsFromSnapshot,
   resetToolStream,
   type ToolStreamEntry,
+  waitingApprovalNotice,
 } from "./tool-stream.ts";
 
 beforeAll(() => {
@@ -278,6 +279,58 @@ describe("app-tool-stream approval lifecycle", () => {
       toolCallId: "tool-1",
       runId: "run-1",
     });
+  });
+
+  // L41: a governance escalation is answered on the dashboard and never enters this
+  // page's exec queue; its wait carries the sentence that says so.
+  const governanceNotice = "Waiting for approval on the governance dashboard. …";
+  const governanceWait = (host: ReturnType<typeof createHost>) =>
+    handleAgentEvent(
+      host,
+      agentEvent("run-1", 2, "lifecycle", {
+        phase: "waiting-approval",
+        approvalId: "gov-1",
+        toolCallId: "tool-1",
+        notice: governanceNotice,
+      }),
+    );
+
+  it("keeps a governance escalation's notice while it waits (L41)", () => {
+    const host = createHost({ waitingApprovalStatuses: new Map() });
+    learnRun(host, "run-1");
+    governanceWait(host);
+
+    expect(host.waitingApprovalStatuses?.get("gov-1")).toEqual({
+      approvalId: "gov-1",
+      toolCallId: "tool-1",
+      runId: "run-1",
+      notice: governanceNotice,
+    });
+    expect(waitingApprovalNotice(host.waitingApprovalStatuses)).toBe(governanceNotice);
+  });
+
+  it("does not let the exec queue snapshot erase a governance escalation's wait (L41)", () => {
+    const host = createHost({ waitingApprovalStatuses: new Map() });
+    learnRun(host, "run-1");
+    governanceWait(host);
+
+    expect(reconcileWaitingApprovalsFromSnapshot(host, [])).toBe(false);
+    expect([...host.waitingApprovalStatuses!.keys()]).toEqual(["gov-1"]);
+
+    handleAgentEvent(
+      host,
+      agentEvent("run-1", 3, "lifecycle", { phase: "approval-resolved", approvalId: "gov-1" }),
+    );
+    expect(host.waitingApprovalStatuses?.size).toBe(0);
+    expect(waitingApprovalNotice(host.waitingApprovalStatuses)).toBeUndefined();
+  });
+
+  it("has no notice for OpenClaw's own exec approvals (nothing else changes)", () => {
+    const host = createHost({ waitingApprovalStatuses: new Map() });
+    learnRun(host, "run-1");
+    reconcileWaitingApprovalsFromSnapshot(host, [approval("run-1")]);
+
+    expect(waitingApprovalNotice(host.waitingApprovalStatuses)).toBeUndefined();
   });
 
   it("does not synthesize waiting state after a reset without a new run event", () => {

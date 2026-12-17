@@ -66,7 +66,7 @@
 //   - Each entry is clamped and passed through the ledger's own redactor before
 //     it is stored, not only before it is written. Model narration quotes what
 //     the model was working with, which on a bad day is a credential.
-import { redactToolPayloadText } from "../logging/redact.js";
+import { redactToolPayloadTextFully } from "../logging/redact.js";
 
 /**
  * How much of the model's narration is kept.
@@ -182,7 +182,9 @@ export function recordAgentIntent(input: {
     intents.delete(sessionKey);
     return;
   }
-  const intent = normalizeIntent(redactToolPayloadText(raw));
+  // Masked whole: the intent goes only into the ledger, which keeps no hint of a secret (C176,
+  // QA 2026-12-17 finding 465).
+  const intent = normalizeIntent(redactToolPayloadTextFully(raw));
   if (!intent) {
     intents.delete(sessionKey);
     return;

@@ -199,11 +199,17 @@ function includesDefaultRedactPatterns(value?: RedactPattern[]): boolean {
   return DEFAULT_REDACT_PATTERNS.every((pattern) => source.has(pattern));
 }
 
+/**
+ * Set while `redactToolPayloadTextFully` runs: every mask is `***`, with no hint. The
+ * redactor is synchronous, so nothing else runs while it is set.
+ */
+let fullMasks = 0;
+
 function maskToken(token: string): string {
   if (token === "***") {
     return token;
   }
-  if (token.length < DEFAULT_REDACT_MIN_LENGTH) {
+  if (fullMasks > 0 || token.length < DEFAULT_REDACT_MIN_LENGTH) {
     return "***";
   }
   const start = sliceUtf16Safe(token, 0, DEFAULT_REDACT_KEEP_START);
@@ -905,6 +911,21 @@ function resolveToolPayloadRedaction(
 // both apply.
 export function redactToolPayloadText(text: string): string {
   return redactToolPayloadTextWithConfig(text, readLoggingConfig());
+}
+
+/**
+ * `redactToolPayloadText` with every secret masked whole: no identifying hint of its first
+ * and last characters. For a record kept as evidence (the governance audit ledger, audit L24),
+ * where the hint, a convenience in an ordinary log, would leave ten of the secret's characters
+ * in a file kept for good.
+ */
+export function redactToolPayloadTextFully(text: string): string {
+  fullMasks += 1;
+  try {
+    return redactToolPayloadText(text);
+  } finally {
+    fullMasks -= 1;
+  }
 }
 
 export function redactToolPayloadTextWithConfig(

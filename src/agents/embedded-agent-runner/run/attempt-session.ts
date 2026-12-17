@@ -25,6 +25,7 @@ import type { AttemptContextEngine } from "./attempt.context-engine-helpers.js";
 import type { EmbeddedAttemptSessionLockController } from "./attempt.session-lock.js";
 import { installCodeModeRepairHook } from "./code-mode-repair.js";
 import { installGovernanceSearchFilterHook } from "./governance-search-filter.js";
+import { installGovernanceUnrunCallRecorder } from "./governance-unrun-calls.js";
 import { installMessageToolOnlyTerminalHook } from "./message-tool-terminal.js";
 import { notifyToolActivity } from "./tool-activity-heartbeat.js";
 import {
@@ -209,6 +210,14 @@ export async function prepareEmbeddedAttemptAgentSession(input: {
       ? { sessionKey: attempt.sessionKey ?? attempt.sandboxSessionKey }
       : {}),
     ...(input.effectiveCwd ? { cwd: input.effectiveCwd } : {}),
+  });
+  // L13: a call the loop answers before `execute` never meets the gate; record it anyway.
+  installGovernanceUnrunCallRecorder({
+    agent: activeSession.agent,
+    ...(input.sessionAgentId ? { agentId: input.sessionAgentId } : {}),
+    ...((attempt.sessionKey ?? attempt.sandboxSessionKey)
+      ? { sessionKey: attempt.sessionKey ?? attempt.sandboxSessionKey }
+      : {}),
   });
   if (input.clientToolPreparation.codeModeControlsEnabledForRun) {
     installCodeModeRepairHook({ agent: activeSession.agent });

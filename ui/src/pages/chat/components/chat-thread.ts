@@ -144,6 +144,8 @@ type ChatThreadProps = {
   startupStatus?: ChatRunStartupStatus | null;
   /** Re-labels the working spark while the active run is parked on an approval. */
   waitingApproval?: boolean;
+  /** Said on the working line when the approval is answered elsewhere (L41). */
+  waitingApprovalNotice?: string;
   planStatus?: PlanStatus | null;
   questionPrompts?: readonly QuestionPrompt[];
   sessions: SessionsListResult | null;
@@ -1729,6 +1731,7 @@ function renderChatThreadContents(
         planActive: Boolean(props.runActive),
         startupPhase: props.startupStatus?.phase,
         waitingApproval: props.waitingApproval,
+        waitingApprovalNotice: props.waitingApprovalNotice,
         runOutputTokens: props.runOutputTokens,
       });
     }
@@ -1813,6 +1816,7 @@ function renderChatThreadContents(
         planActive: Boolean(props.runActive),
         startupPhase: props.startupStatus?.phase,
         waitingApproval: props.waitingApproval,
+        waitingApprovalNotice: props.waitingApprovalNotice,
         runOutputTokens: props.runOutputTokens,
       },
     });
@@ -1888,6 +1892,7 @@ function renderChatThreadContents(
     Boolean(props.runWorking),
     props.startupStatus?.phase,
     Boolean(props.waitingApproval),
+    props.waitingApprovalNotice,
     props.planStatus,
     props.questionPrompts,
     Boolean(props.autoExpandToolCalls),

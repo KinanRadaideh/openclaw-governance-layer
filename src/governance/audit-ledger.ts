@@ -30,8 +30,9 @@ import { createHash, createHmac } from "node:crypto";
 import { appendFile, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { redactFreeFormSecrets } from "../logging/redact-free-form.js";
-import { redactToolPayloadText } from "../logging/redact.js";
+import { redactToolPayloadTextFully } from "../logging/redact.js";
 import { MAX_INTENT_LENGTH } from "./agent-intent.js";
+import { checkpointMismatch } from "./audit-ledger-checkpoint.js";
 import {
   isLedgerIntegrityAlert,
   LEDGER_GAP_ACTION,
@@ -217,7 +218,7 @@ function clampIntent(intent: string): string {
  * and forget the second.
  */
 export function redactLedgerText(text: string): string {
-  return redactFreeFormSecrets(redactToolPayloadText(text));
+  return redactFreeFormSecrets(redactToolPayloadTextFully(text));
 }
 
 export function clampRecordedResource(resource: string): string {
@@ -1299,25 +1300,13 @@ export async function verifyLedgerChain(groupId: string): Promise<LedgerVerifica
     };
   }
   if (checkpoint) {
-    const lastSeq = lastEntry?.seq ?? 0;
-    if (checkpoint.seq > lastSeq) {
-      return {
-        ok: false,
-        entriesChecked: checked,
-        brokenAtSeq: lastSeq,
-        reason:
-          `ledger ends at entry ${lastSeq} but the checkpoint records entry ` +
-          `${checkpoint.seq}: ${checkpoint.seq - lastSeq} entr` +
-          `${checkpoint.seq - lastSeq === 1 ? "y was" : "ies were"} removed from the end`,
-      };
-    }
-    if (checkpoint.seq === lastSeq && lastEntry && checkpoint.hash !== lastEntry.hash) {
-      return {
-        ok: false,
-        entriesChecked: checked,
-        brokenAtSeq: lastSeq,
-        reason: "the final entry does not match the checkpoint recorded when it was written",
-      };
+    // Removed from the end, final entry replaced, or (L20) an earlier entry replaced.
+    const mismatch = checkpointMismatch(checkpoint, lastEntry?.seq ?? 0, lastEntry?.hash, (seq) => {
+      const named = records.find((record) => record.ok && record.entry.seq === seq);
+      return named?.ok ? named.entry.hash : undefined;
+    });
+    if (mismatch) {
+      return { ok: false, entriesChecked: checked, ...mismatch };
     }
   }
   return {

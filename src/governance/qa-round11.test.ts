@@ -84,36 +84,11 @@ async function enforceStrictly(): Promise<void> {
  * reason written down, which is a decision rather than an omission.
  */
 const DELIBERATELY_UNGOVERNED: ReadonlyMap<string, string> = new Map([
-  // ---- Outbound messaging -------------------------------------------------
-  // **Settled 2026-08-26 (T8): the integration is the permission.**
-  //
-  // Connecting an agent to a Discord server or a Telegram chat is an operator
-  // deciding that the agent should speak there. A gate that then refused would
-  // be overriding the grant it was handed, and refusing by default would stop
-  // the agent answering the person who addressed it. The reply *is* the
-  // product on a chat deployment.
-  //
-  // This was carried for months as "needs a fourth resource kind", which read
-  // as pending work. The specification settles it the other way:
-  // `Grad_Proj___Current.pdf` §1.3 requirement 3 names the resources the
-  // default-deny model governs, "file system paths, process execution, and
-  // network communication", and requirement 4 repeats the same three as the
-  // fine-grained axes. Those are exactly the three `ResourceKind` values that
-  // exist. A fourth is **beyond** the specification, not missing from it. The
-  // one place the spec mentions chat platforms (§2.1.1.3) casts Telegram and
-  // Slack as the *interface users interact through*, the safer alternative to
-  // exposing a port. The front door the architecture recommends, not an
-  // egress to gate.
-  //
-  // Not ungoverned in the sense of unseen: every send is written to the ledger
-  // as `ungoverned` with its destination, redacted, and attributed to the
-  // agent. Requirement 5's "record 100% of agent actions" holds for these
-  // calls. `qa-round12.test.ts` pins that, destination included.
-  ["message", "outbound messaging: the integration is the permission (T8, settled)"],
-  ["conversations_send", "outbound messaging: as `message`"],
-  ["conversations_turn", "outbound messaging: as `message`"],
-  ["sessions_send", "outbound messaging: as `message`"],
-  ["heartbeat_respond", "outbound messaging: records a heartbeat outcome, no OS reach"],
+  // ---- Outbound messaging: governed since decision 11 (2026-12-17) ----------
+  // `message`, `conversations_send`, `conversations_turn`, `sessions_send` and
+  // `heartbeat_respond` were listed here under T8 ("the integration is the permission",
+  // 2026-08-26). Kinan reversed that on 2026-12-17 after the supervisor asked how a leak through a
+  // message is stopped: they are governed (resource-extraction.ts, outbound-messaging.ts).
 
   // ---- Reads of state this layer already governs at the source ------------
   // Each of these reads something the agent produced under the gate, or

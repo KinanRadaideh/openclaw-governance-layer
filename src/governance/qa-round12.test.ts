@@ -454,53 +454,40 @@ describe("qa round 12, escalation on a chat deployment", () => {
   });
 });
 
-describe("qa round 12, what the gate does not cover on a chat deployment", () => {
-  it("records an outbound message as ungoverned rather than silently allowing it", async () => {
-    // **A settled decision, pinned so it stays true, T8, closed 2026-08-26.**
-    //
-    // The policy language has three resource kinds, command, path, network,
-    // and none of them describes "post this text into a Discord channel". So an
-    // agent that legitimately reads a permitted file can repeat its contents to
-    // chat, and no rule in this system is consulted.
-    //
-    // This was carried as an open limitation needing "a fourth resource kind".
-    // It is not open, and the specification is what settles it: §1.3
-    // requirements 3 and 4 name exactly the three resource categories that
-    // exist, twice, and messaging is not among them. §2.1.1.3 presents chat
-    // platforms as the *interface users interact through* rather than as an
-    // egress. **Connecting an agent to a channel is itself the permission**,
-    // an operator who attached it meant it to speak there, and refusing would
-    // override the grant. Refusing by default would also stop the agent
-    // answering the user who asked, and on a chat deployment the reply *is*
-    // the product.
-    //
-    // So what is pinned here is no longer a gap that might close. It is the
-    // shape of the decision: **allowed, and recorded**. The send passes, and
-    // the ledger carries who sent it and where to. This fails if the pass
-    // silently becomes `allow` (which would lose the record) or if the
-    // destination stops being captured (which would lose the audit).
-    const sessionKey = buildAgentPeerSessionKey({
-      agentId: "agent-a",
-      channel: "discord",
-      peerKind: "channel",
-      peerId: "1234567890",
-    });
+describe("qa round 12, outbound messages on a chat deployment (decision 11)", () => {
+  // **Pinned here until 2026-12-17 the other way round**: T8 (2026-08-26) left every send
+  // ungoverned on "the integration is the permission". Kinan reversed it on 2026-12-17
+  // (decision 11, option A) after the supervisor asked how a leak through a message is stopped.
+  // What stays from T8 is its reason: the reply to the person who wrote in must still go out
+  // unasked, because on a chat deployment the reply is the product.
+  const sessionKey = buildAgentPeerSessionKey({
+    agentId: "agent-a",
+    channel: "discord",
+    peerKind: "channel",
+    peerId: "1234567890",
+  });
+
+  it("lets the reply to the conversation the turn came from go, and records it", async () => {
+    const decision = await evaluateGovernancePolicy(
+      { toolName: "message", params: { action: "send", text: "here is the summary" } },
+      { sessionKey, cwd: workspace },
+    );
+    expect(verdict(decision)).toBe("allow");
+    const entry = (await tailLedger(TEST_GROUP, 20)).at(-1);
+    expect(entry?.decision).toBe("allow");
+    expect(entry?.resource).toBe("message:send:source");
+    expect(entry?.agentId).toBe("agent-a");
+  });
+
+  it("asks a person before a message goes to a recipient no rule names", async () => {
     const decision = await evaluateGovernancePolicy(
       { toolName: "message", params: { action: "send", to: "#other-channel", text: "secrets" } },
       { sessionKey, cwd: workspace },
     );
-    // Not blocked. The agent must still be able to reply.
-    expect(verdict(decision)).toBe("allow");
+    expect(verdict(decision)).toBe("ask");
     const entry = (await tailLedger(TEST_GROUP, 20)).at(-1);
-    expect(entry?.decision).toBe("ungoverned");
-    expect(entry?.toolName).toBe("message");
-    // And attributable, so an investigation can still see which agent did it.
-    expect(entry?.agentId).toBe("agent-a");
-    // **And the destination, which is the half the decision rests on.** The
-    // position "the integration is the permission" is only defensible while an
-    // operator can see afterwards where the agent actually sent things. A
-    // record naming the tool but not the channel would make "we do not gate
-    // this, we record it" an empty claim.
-    expect(entry?.resource).toContain("#other-channel");
+    expect(entry?.decision).toBe("ask");
+    // The destination is the resource now, judged as well as recorded.
+    expect(entry?.resource).toBe("message:send:current:#other-channel");
   });
 });

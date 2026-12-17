@@ -198,6 +198,15 @@ export function policyFilePath(groupId: string): string {
   return join(groupDir(groupId), "policy.json");
 }
 
+/**
+ * The highest write counter of the policy file's seal that the Gateway has seen
+ * (`policy-seal.ts`), so a restart does not forget it. Inside the organisation's folder,
+ * so the organisation's deletion removes it with the policy file.
+ */
+export function policySealCounterFilePath(groupId: string): string {
+  return join(groupDir(groupId), "policy-seal-counter.json");
+}
+
 export function ledgerFilePath(groupId: string): string {
   return join(groupDir(groupId), "audit-ledger.jsonl");
 }

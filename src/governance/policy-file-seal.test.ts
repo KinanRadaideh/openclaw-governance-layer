@@ -1,7 +1,7 @@
 // T86 D9, option A: an edit to policy.json made outside the governance store is
 // detected, recorded in the ledger and raised as an integrity alert. It does not
 // prevent: the file as found is used. Decisions E15-E23, mg/WORK-LOG-2026-10-12.md.
-import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,7 +19,7 @@ import {
 } from "./ledger-alerts.js";
 import { resetLedgerKeyCacheForTests } from "./ledger-key.js";
 import { projectLedgerForActor } from "./ledger-view.js";
-import { ledgerFilePath, ledgerKeyFilePath } from "./paths.js";
+import { ledgerFilePath, ledgerKeyFilePath, policySealCounterFilePath } from "./paths.js";
 import {
   policyFileStillAsFound,
   readSealedPolicyFile,
@@ -426,6 +426,96 @@ describe("an edit made outside the store (T86 D9)", () => {
       delete process.env.OPENCLAW_GOVERNANCE_LEDGER_KEY;
       restart();
     }
+  });
+
+  // L4 (2026-12-17): the counter survives a restart. Before, these went unnoticed because
+  // the highest counter seen was held in memory only.
+  describe("across a Gateway restart (L4)", () => {
+    const counterFile = () => policySealCounterFilePath(GROUP);
+
+    it("catches an earlier copy put back while the Gateway was down", async () => {
+      await storeWrite();
+      const copy = join(dir, "policy-copy.json");
+      await copyFile(policyFilePathForTests(GROUP), copy);
+      await setMode(GROUP, "monitor", ADA);
+      restart();
+      await copyFile(copy, policyFilePathForTests(GROUP));
+      const loaded = await loadPolicy(GROUP);
+      expect(loaded.mode).toBe("enforce"); // the file as found is in use
+      const alerts = await policyAlerts();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.subject).toMatch(/^policy-file:earlier-copy:/);
+    });
+
+    it("catches the file deleted while the Gateway was down", async () => {
+      await storeWrite();
+      restart();
+      await rm(policyFilePathForTests(GROUP));
+      await loadPolicy(GROUP);
+      const alerts = await policyAlerts();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.subject).toMatch(/^policy-file:removed/);
+    });
+
+    it("raises nothing for the store's own writes across many restarts", async () => {
+      await storeWrite();
+      for (let i = 0; i < 3; i += 1) {
+        restart();
+        await loadPolicy(GROUP);
+        await setMode(GROUP, i % 2 === 0 ? "monitor" : "enforce", ADA);
+      }
+      restart();
+      await loadPolicy(GROUP);
+      expect(await policyAlerts()).toEqual([]);
+    });
+
+    it("starts the counter file at the first load after the upgrade, not only at a write", async () => {
+      await storeWrite();
+      const copy = join(dir, "policy-copy.json");
+      await copyFile(policyFilePathForTests(GROUP), copy);
+      await setMode(GROUP, "monitor", ADA);
+      await rm(counterFile()); // as an installation from before the counter file
+      restart();
+      await loadPolicy(GROUP); // no write: the load records the counter
+      expect(await policyAlerts()).toEqual([]);
+      restart();
+      await copyFile(copy, policyFilePathForTests(GROUP));
+      await loadPolicy(GROUP);
+      expect((await policyAlerts())[0]?.subject).toMatch(/^policy-file:earlier-copy:/);
+    });
+
+    it("counts a counter file whose MAC does not match as missing, and replaces it", async () => {
+      await storeWrite();
+      await writeFile(counterFile(), JSON.stringify({ highest: 9999, mac: "0".repeat(64) }));
+      restart();
+      await loadPolicy(GROUP);
+      expect(await policyAlerts()).toEqual([]);
+      await setMode(GROUP, "monitor", ADA);
+      const stored = await readStored();
+      const record = JSON.parse(await readFile(counterFile(), "utf8")) as { highest: number };
+      expect(record.highest).toBe(stored.seal?.generation);
+    });
+
+    it("does not take another organisation's counter file", async () => {
+      const other = await seedGroupWithAgents(["agent-b"]);
+      await storeWrite();
+      for (let i = 0; i < 4; i += 1) {
+        await setMode(other, i % 2 === 0 ? "monitor" : "enforce", ADA);
+      }
+      await copyFile(policySealCounterFilePath(other), counterFile());
+      restart();
+      await loadPolicy(GROUP);
+      expect(await policyAlerts()).toEqual([]);
+    });
+
+    it("still lands the policy write when the counter file cannot be written", async () => {
+      await storeWrite();
+      await rm(counterFile());
+      await mkdir(counterFile()); // a directory where the file goes
+      await lockAgent(GROUP, "agent-a");
+      expect((await loadPolicy(GROUP)).lockedAgents).toContain("agent-a");
+      expect(await policyAlerts()).toEqual([]);
+    });
   });
 
   it("raises no false alarm while loads race the store's own writes", async () => {

@@ -72,7 +72,11 @@ import {
   type SidebarSide,
   type SidebarSlotId,
 } from "./sidebar-layout.ts";
-import { resolveActiveRunOutputTokens, resolveChatProjectionRunId } from "./tool-stream.ts";
+import {
+  resolveActiveRunOutputTokens,
+  resolveChatProjectionRunId,
+  waitingApprovalNotice,
+} from "./tool-stream.ts";
 import { configureToolTitleFetcher } from "./tool-titles.ts";
 import { workspaceResultConflictFromPlacement } from "./workspace-conflict.ts";
 
@@ -269,6 +273,7 @@ export class ChatPane extends ChatPaneHeader {
       runStatus: state.chatRunStatus,
       startupStatus: activeChatRunStartupStatus(state.chatRunStartup),
       waitingApproval: state.waitingApprovalStatuses.size > 0,
+      waitingApprovalNotice: waitingApprovalNotice(state.waitingApprovalStatuses),
       compactionStatus: state.compactionStatus,
       fallbackStatus: state.fallbackStatus,
       planStatus: state.planStatus,

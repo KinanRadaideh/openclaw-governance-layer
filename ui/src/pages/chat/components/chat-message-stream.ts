@@ -49,6 +49,7 @@ export type StreamGroupOptions = StreamMessageOptions & {
   planActive?: boolean;
   startupPhase?: ChatRunStartupPhase;
   waitingApproval?: boolean;
+  waitingApprovalNotice?: string;
   runOutputTokens?: number | null;
   questionPrompts?: ReadonlyMap<string, QuestionPrompt>;
 };
@@ -70,6 +71,7 @@ export function renderStreamGroupParts(
     part.kind === "reading-indicator"
       ? renderChatWorkingIndicator(part, {
           waitingApproval: opts.waitingApproval === true,
+          waitingApprovalNotice: opts.waitingApprovalNotice,
           startupPhase: opts.startupPhase,
           outputTokens: opts.runOutputTokens,
           presentation,

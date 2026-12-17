@@ -8,6 +8,7 @@ import { GatewayClientRequestError } from "../gateway/client.js";
  */
 import { runForResolvedApproval } from "../governance/approval-answerers.js";
 import { GOVERNANCE_APPROVAL_PLUGIN_ID } from "../governance/approval-origin.js";
+import { announceGovernanceApprovalWait } from "../governance/approval-wait-notice.js";
 import { isEmbeddedMode } from "../infra/embedded-mode.js";
 import { getEmbeddedPluginApprovalBroker } from "../infra/embedded-plugin-approval-broker.js";
 import { formatErrorMessage } from "../infra/errors.js";
@@ -269,6 +270,7 @@ async function requestPluginToolApproval(params: {
   const allowedDecisions = resolveCanonicalPluginApprovalRequestAllowedDecisions(approval);
   let gatewayApprovalPhase: "none" | "request" | "wait" = "none";
   let approvalId: string | undefined;
+  let endWaitNotice: (() => void) | undefined;
   try {
     const embeddedApprovalBroker = isEmbeddedMode() ? getEmbeddedPluginApprovalBroker() : null;
     if (embeddedApprovalBroker) {
@@ -425,6 +427,12 @@ async function requestPluginToolApproval(params: {
       // so the user isn't blocked for the full approval timeout.
       gatewayApprovalPhase = "wait";
       approvalId = id;
+      // The Chat page cannot be sent a channel notice; tell it where this waits (L41).
+      if (approval.pluginId === GOVERNANCE_APPROVAL_PLUGIN_ID) {
+        const { runId, sessionKey, sessionId } = params.ctx ?? {};
+        const where = { runId, sessionKey, sessionId, toolCallId: params.toolCallId };
+        endWaitNotice = announceGovernanceApprovalWait({ ...where, approvalId: id, timeoutMs });
+      }
       const waitPromise: Promise<{
         id?: string;
         decision?: unknown;
@@ -538,6 +546,8 @@ async function requestPluginToolApproval(params: {
       reason,
       params: params.baseParams,
     };
+  } finally {
+    endWaitNotice?.();
   }
 }
 
